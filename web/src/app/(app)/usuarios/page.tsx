@@ -11,8 +11,10 @@ import { Pagination } from "@/components/ui/Pagination";
 import { DeleteAction, EditAction, PrimaryRowAction, RowActions } from "@/components/ui/RowActions";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { CardsView, EntityCard, useViewMode, ViewModeToggle } from "@/components/ui/ViewMode";
 import { flask, type PageRes } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { cn } from "@/lib/cn";
 import { useColFilters } from "@/lib/use-col-filters";
 
 type U = {
@@ -40,6 +42,7 @@ export default function UsuariosPage() {
   const [formError, setFormError] = useState("");
   const [pendingAvatar, setPendingAvatar] = useState<File | null>(null);
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [viewMode, setViewMode] = useViewMode("computicket.usuarios.viewMode");
   const { colQuery, colFilters, onFiltersChange } = useColFilters();
 
   useEffect(() => setPage(1), [q, colFilters]);
@@ -149,59 +152,111 @@ export default function UsuariosPage() {
     }
   };
 
+  const renderUserActions = (u: U) => (
+    <RowActions key={u.id}>
+      <EditAction onClick={() => openEdit(u)} />
+      {isAdmin && u.id !== user?.id ? (
+        <PrimaryRowAction onClick={() => toggle.mutate(u.id)}>
+          <Ban className="h-3.5 w-3.5" />
+          {u.status === "1" ? "Inativar" : "Ativar"}
+        </PrimaryRowAction>
+      ) : null}
+      {isAdmin && u.id !== user?.id ? (
+        <DeleteAction
+          onClick={() => {
+            if (window.confirm(`Excluir o usuário ${u.name}?`)) remove.mutate(u.id);
+          }}
+        />
+      ) : null}
+    </RowActions>
+  );
+
   return (
     <div>
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
         <PageTitle className="mb-0">Usuários</PageTitle>
-        {isAdmin ? (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex h-10 items-center gap-2 rounded-xl bg-inverse px-4 text-sm font-medium text-on-inverse"
-          >
-            <Plus className="h-4 w-4" />
-            Novo usuário
-          </button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <ViewModeToggle value={viewMode} onChange={setViewMode} />
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-inverse px-4 text-sm font-medium text-on-inverse"
+            >
+              <Plus className="h-4 w-4" />
+              Novo usuário
+            </button>
+          ) : null}
+        </div>
       </div>
-      <DataTable
-        id="usuarios"
-        loading={isLoading}
-        refreshing={isFetching}
-        searchPlaceholder="Buscar por nome, e-mail…"
-        searchValue={q}
-        onSearch={setQ}
-        onFiltersChange={onFiltersChange}
-        columnMeta={{ Status: { filter: "select" }, Ações: { sortable: false, filter: false } }}
-        columns={["Nome", "E-mail", "Telefone", "Perfil", "Equipe", "Status", "Ações"]}
-        rows={(data?.items || []).map((u) => [
-          <span key={`name-${u.id}`} className="inline-flex items-center gap-2">
-            <UserAvatar name={u.name} src={u.avatar_url} size="sm" />
-            {u.name}
-          </span>,
-          u.email,
-          u.phone || "—",
-          u.role,
-          u.team || "—",
-          u.status === "1" ? "Ativo" : "Inativo",
-          <RowActions key={u.id}>
-            <EditAction onClick={() => openEdit(u)} />
-            {isAdmin && u.id !== user?.id ? (
-              <PrimaryRowAction onClick={() => toggle.mutate(u.id)}>
-                <Ban className="h-3.5 w-3.5" />
-                {u.status === "1" ? "Inativar" : "Ativar"}
-              </PrimaryRowAction>
-            ) : null}
-            {isAdmin && u.id !== user?.id ? (
-              <DeleteAction
-                onClick={() => {
-                  if (window.confirm(`Excluir o usuário ${u.name}?`)) remove.mutate(u.id);
-                }}
-              />
-            ) : null}
-          </RowActions>,
-        ])}
-      />
+      {viewMode === "table" ? (
+        <DataTable
+          id="usuarios"
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por nome, e-mail…"
+          searchValue={q}
+          onSearch={setQ}
+          onFiltersChange={onFiltersChange}
+          columnMeta={{ Status: { filter: "select" }, Ações: { sortable: false, filter: false } }}
+          columns={["Nome", "E-mail", "Telefone", "Perfil", "Equipe", "Status", "Ações"]}
+          rows={(data?.items || []).map((u) => [
+            <span key={`name-${u.id}`} className="inline-flex items-center gap-2">
+              <UserAvatar name={u.name} src={u.avatar_url} size="sm" />
+              {u.name}
+            </span>,
+            u.email,
+            u.phone || "—",
+            u.role,
+            u.team || "—",
+            u.status === "1" ? "Ativo" : "Inativo",
+            renderUserActions(u),
+          ])}
+        />
+      ) : (
+        <CardsView
+          items={data?.items || []}
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por nome, e-mail…"
+          searchValue={q}
+          onSearch={setQ}
+          empty="Nenhum usuário encontrado"
+          keyExtractor={(u) => u.id}
+          renderCard={(u) => (
+            <EntityCard
+              headerLeft={
+                <>
+                  <span
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                      u.status === "1" ? "bg-done-bg text-done" : "bg-wash text-muted",
+                    )}
+                  >
+                    {u.status === "1" ? "Ativo" : "Inativo"}
+                  </span>
+                  <span className="rounded bg-wash px-1.5 py-0.5 text-[10px] capitalize text-muted">
+                    {u.role}
+                  </span>
+                </>
+              }
+              actions={renderUserActions(u)}
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <UserAvatar name={u.name} src={u.avatar_url} size="sm" />
+                  <span>{u.name}</span>
+                </span>
+              }
+              fields={[
+                { label: "E-mail", value: u.email || "—" },
+                { label: "Telefone", value: u.phone || "—" },
+                { label: "Perfil", value: u.role || "—" },
+                { label: "Equipe", value: u.team || "—" },
+              ]}
+            />
+          )}
+        />
+      )}
       <Pagination page={data?.page || page} perPage={data?.per_page || 25} total={data?.total || 0} onPage={setPage} />
 
       <Modal

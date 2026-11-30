@@ -9,6 +9,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Pagination } from "@/components/ui/Pagination";
 import { EditAction, RowActions, ViewAction } from "@/components/ui/RowActions";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
+import { CardsView, EntityCard, useViewMode, ViewModeToggle } from "@/components/ui/ViewMode";
 import { flask, type PageRes } from "@/lib/api";
 import { useColFilters } from "@/lib/use-col-filters";
 
@@ -56,6 +57,7 @@ export default function ClientesPage() {
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [formError, setFormError] = useState("");
+  const [viewMode, setViewMode] = useViewMode("computicket.clientes.viewMode");
   const { colQuery, colFilters, onFiltersChange } = useColFilters();
 
   useEffect(() => setPage(1), [q, colFilters]);
@@ -112,11 +114,19 @@ export default function ClientesPage() {
     setEdit(c);
   };
 
+  const renderClientActions = (c: Client) => (
+    <RowActions key={c.id}>
+      <ViewAction onClick={() => setView(c)} />
+      <EditAction onClick={() => openEdit(c)} />
+    </RowActions>
+  );
+
   return (
     <div>
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
         <PageTitle className="mb-0">Clientes</PageTitle>
         <div className="flex flex-wrap items-center gap-2">
+          <ViewModeToggle value={viewMode} onChange={setViewMode} />
           <button
             type="button"
             onClick={() => syncClients.mutate()}
@@ -158,26 +168,65 @@ export default function ClientesPage() {
             : "Nenhum cliente retornado. Sincronize o Uniplus ou confira o Postgres em Configurações → Uniplus."}
         </p>
       ) : null}
-      <DataTable
-        id="clientes"
-        loading={isLoading}
-        refreshing={isFetching}
-        searchPlaceholder="Buscar por nome, documento…"
-        searchValue={q}
-        onSearch={setQ}
-        onFiltersChange={onFiltersChange}
-        columns={["Nome", "Documento", "Telefone", "Contrato", "Ações"]}
-        rows={(data?.items || []).map((c) => [
-          c.name,
-          c.document || "—",
-          c.phone || "—",
-          c.contract_type || "—",
-          <RowActions key={c.id}>
-            <ViewAction onClick={() => setView(c)} />
-            <EditAction onClick={() => openEdit(c)} />
-          </RowActions>,
-        ])}
-      />
+      {viewMode === "table" ? (
+        <DataTable
+          id="clientes"
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por nome, documento…"
+          searchValue={q}
+          onSearch={setQ}
+          onFiltersChange={onFiltersChange}
+          columns={["Nome", "Documento", "Telefone", "Contrato", "Ações"]}
+          rows={(data?.items || []).map((c) => [
+            c.name,
+            c.document || "—",
+            c.phone || "—",
+            c.contract_type || "—",
+            renderClientActions(c),
+          ])}
+        />
+      ) : (
+        <CardsView
+          items={data?.items || []}
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por nome, documento…"
+          searchValue={q}
+          onSearch={setQ}
+          empty="Nenhum cliente encontrado"
+          keyExtractor={(c) => c.id}
+          renderCard={(c) => {
+            const addr = [c.address, c.address_number].filter(Boolean).join(", ");
+            return (
+              <EntityCard
+                headerLeft={
+                  <span className="text-xs font-semibold text-muted">
+                    #{c.idclienteuniplus || c.id}
+                  </span>
+                }
+                actions={renderClientActions(c)}
+                title={
+                  <button
+                    type="button"
+                    onClick={() => setView(c)}
+                    className="block text-left text-navy hover:text-brand hover:underline"
+                  >
+                    {c.name}
+                  </button>
+                }
+                fields={[
+                  { label: "Documento", value: c.document || "—" },
+                  { label: "Telefone", value: c.phone || "—" },
+                  { label: "E-mail", value: c.email || "—" },
+                  { label: "Contrato", value: c.contract_type || "—" },
+                ]}
+                footer={addr ? <span className="truncate">{addr}</span> : undefined}
+              />
+            );
+          }}
+        />
+      )}
       <Pagination page={data?.page || page} perPage={data?.per_page || 25} total={data?.total || 0} onPage={setPage} />
 
       <Modal open={!!view} onClose={() => setView(null)} title="Detalhes do cliente" wide>

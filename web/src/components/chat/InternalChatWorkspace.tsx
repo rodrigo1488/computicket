@@ -13,12 +13,14 @@ import {
   Search,
   Send,
   Share2,
+  Smile,
   Trash2,
   Users,
   Vibrate,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "@/components/tabs/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatedSingleEmoji, EmojiPickerPopover } from "@/components/chat/EmojiPickerPopover";
 import { ComposerContextBanner, MessageActions } from "@/components/chat/MessageActions";
 import { WhatsAppFormattedText } from "@/components/helpdesk/WhatsAppFormattedText";
 import { SharedEntityCard } from "@/components/chat/SharedEntityCard";
@@ -33,6 +35,7 @@ import { UserAvatar } from "@/components/ui/UserAvatar";
 import { findAnyDeskIds, openAnyDesk } from "@/lib/anydesk";
 import { cn } from "@/lib/cn";
 import { parseChatShare, chatSharePreview } from "@/lib/chat-share";
+import { getSingleEmoji } from "@/lib/emoji";
 import { shakeApp } from "@/lib/nudge-shake";
 import {
   engineSocketOptions,
@@ -173,14 +176,38 @@ export function InternalChatWorkspace() {
   const [nudgeNotices, setNudgeNotices] = useState<NudgeNotice[]>([]);
   const [nudgeLockedUntil, setNudgeLockedUntil] = useState(0);
   const [mobileListOpen, setMobileListOpen] = useState(false);
+  const [emojiAnchor, setEmojiAnchor] = useState<HTMLElement | null>(null);
 
   const threadRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const activeIdRef = useRef<number | null>(activeId);
   const stickToBottomRef = useRef(true);
 
   activeIdRef.current = activeId;
+
+  useEffect(() => {
+    setEmojiAnchor(null);
+  }, [activeId]);
+
+  const insertEmoji = useCallback((emoji: string) => {
+    const el = composerRef.current;
+    if (!el) {
+      setText((prev) => prev + emoji);
+      return;
+    }
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    setText((prev) => `${prev.slice(0, start)}${emoji}${prev.slice(end)}`);
+    requestAnimationFrame(() => {
+      const target = composerRef.current;
+      if (!target) return;
+      target.focus();
+      const caret = start + emoji.length;
+      target.setSelectionRange(caret, caret);
+    });
+  }, []);
 
   const health = useQuery({
     queryKey: ["ic-health"],
@@ -902,6 +929,7 @@ export function InternalChatWorkspace() {
                       const kind = mediaKind(src, m.mediaName);
                       const canAct = !m.isDeleted;
                       const shared = m.isDeleted ? null : parseChatShare(m.message);
+                      const singleEmoji = !m.isDeleted && !src && !shared && m.message ? getSingleEmoji(m.message) : null;
                       const anydeskId = !m.isDeleted && !mine ? findAnyDeskIds(m.message || "")[0] : undefined;
                       return (
                         <div key={m.id} className={cn("mb-2 flex", mine ? "justify-end" : "justify-start")}>
@@ -1012,6 +1040,8 @@ export function InternalChatWorkspace() {
                                   <div className="mb-1">
                                     <SharedEntityCard payload={shared.payload} note={shared.note} />
                                   </div>
+                                ) : singleEmoji ? (
+                                  <AnimatedSingleEmoji emoji={singleEmoji} />
                                 ) : m.message ? (
                                   <p className="whitespace-pre-wrap break-words">
                                     <WhatsAppFormattedText text={m.message} plain />
@@ -1043,10 +1073,12 @@ export function InternalChatWorkspace() {
                   if (recorder.recording) return;
                   if (editingMessage) {
                     if (!text.trim()) return;
+                    setEmojiAnchor(null);
                     send.mutate();
                     return;
                   }
                   if (!text.trim() && !file) return;
+                  setEmojiAnchor(null);
                   send.mutate();
                 }}
               >
@@ -1086,6 +1118,20 @@ export function InternalChatWorkspace() {
                 <div className="flex items-end gap-2">
                   <button
                     type="button"
+                    onClick={(e) => setEmojiAnchor((cur) => (cur ? null : e.currentTarget))}
+                    className={cn(
+                      "inline-flex h-9 shrink-0 items-center justify-center text-muted hover:text-ink",
+                      emojiAnchor && "text-brand",
+                    )}
+                    aria-label="Inserir emoji"
+                    title="Inserir emoji"
+                    aria-expanded={!!emojiAnchor}
+                    aria-haspopup="dialog"
+                  >
+                    <Smile className="h-5 w-5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => fileRef.current?.click()}
                     className="inline-flex h-9 shrink-0 items-center justify-center text-muted hover:text-ink disabled:opacity-40"
                     aria-label="Anexar"
@@ -1114,15 +1160,20 @@ export function InternalChatWorkspace() {
                     }}
                   />
                   <ComposerTextarea
+                    ref={composerRef}
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     onSubmitShortcut={() => {
                       if (editingMessage) {
                         if (!text.trim()) return;
+                        setEmojiAnchor(null);
                         send.mutate();
                         return;
                       }
-                      if (text.trim() || file) send.mutate();
+                      if (text.trim() || file) {
+                        setEmojiAnchor(null);
+                        send.mutate();
+                      }
                     }}
                     className="bg-wash dark:!bg-wash"
                     placeholder="Digite uma mensagem"
@@ -1146,6 +1197,11 @@ export function InternalChatWorkspace() {
                   )}
                 </div>
                 )}
+                <EmojiPickerPopover
+                  anchor={emojiAnchor}
+                  onClose={() => setEmojiAnchor(null)}
+                  onSelect={insertEmoji}
+                />
               </form>
             </ComposerAttachZone>
           ) : (

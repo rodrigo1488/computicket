@@ -8,7 +8,9 @@ import { Modal } from "@/components/ui/Modal";
 import { Pagination } from "@/components/ui/Pagination";
 import { EditAction, RowActions, ViewAction } from "@/components/ui/RowActions";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
+import { CardsView, EntityCard, useViewMode, ViewModeToggle } from "@/components/ui/ViewMode";
 import { flask } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { formatBRL } from "@/lib/format";
 import { useColFilters } from "@/lib/use-col-filters";
 
@@ -56,6 +58,7 @@ export default function PlanosPage() {
   const [viewId, setViewId] = useState<number | null>(null);
   const [form, setForm] = useState({ name: "", description: "", version: "", company: "", is_active: true });
   const [formError, setFormError] = useState("");
+  const [viewMode, setViewMode] = useViewMode("computicket.planos.viewMode");
   const { colQuery, colFilters, onFiltersChange } = useColFilters();
 
   useEffect(() => setPage(1), [q, colFilters]);
@@ -86,44 +89,100 @@ export default function PlanosPage() {
     onError: (e) => setFormError(e instanceof Error ? e.message : "Erro ao salvar"),
   });
 
+  const renderSystemActions = (s: Sys) => (
+    <RowActions key={s.id}>
+      <ViewAction onClick={() => setViewId(s.id)} />
+      <EditAction
+        onClick={() => {
+          setForm({
+            name: s.name,
+            description: s.description || "",
+            version: s.version || "",
+            company: s.company || "",
+            is_active: s.is_active,
+          });
+          setFormError("");
+          setEdit(s);
+        }}
+      />
+    </RowActions>
+  );
+
   return (
     <div>
-      <PageTitle>Planos</PageTitle>
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <PageTitle className="mb-0">Planos</PageTitle>
+        <ViewModeToggle value={viewMode} onChange={setViewMode} />
+      </div>
       <div className="mb-8 grid grid-cols-2 gap-4">
         <Kpi label="Planos ativos" value={data?.total_plans ?? 0} />
         <Kpi label="Clientes com plano" value={data?.active_client_plans ?? 0} />
       </div>
-      <DataTable
-        id="planos"
-        loading={isLoading}
-        refreshing={isFetching}
-        searchPlaceholder="Buscar por sistema, descrição…"
-        searchValue={q}
-        onSearch={setQ}
-        onFiltersChange={onFiltersChange}
-        columns={["Sistema", "Descrição", "Planos", "Ações"]}
-        rows={systems.map((s) => [
-          s.name,
-          s.description || "—",
-          String(s.plans_count),
-          <RowActions key={s.id}>
-            <ViewAction onClick={() => setViewId(s.id)} />
-            <EditAction
-              onClick={() => {
-                setForm({
-                  name: s.name,
-                  description: s.description || "",
-                  version: s.version || "",
-                  company: s.company || "",
-                  is_active: s.is_active,
-                });
-                setFormError("");
-                setEdit(s);
-              }}
+      {viewMode === "table" ? (
+        <DataTable
+          id="planos"
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por sistema, descrição…"
+          searchValue={q}
+          onSearch={setQ}
+          onFiltersChange={onFiltersChange}
+          columns={["Sistema", "Descrição", "Planos", "Ações"]}
+          rows={systems.map((s) => [
+            s.name,
+            s.description || "—",
+            String(s.plans_count),
+            renderSystemActions(s),
+          ])}
+        />
+      ) : (
+        <CardsView
+          items={systems}
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por sistema, descrição…"
+          searchValue={q}
+          onSearch={setQ}
+          empty="Nenhum sistema encontrado"
+          keyExtractor={(s) => s.id}
+          renderCard={(s) => (
+            <EntityCard
+              headerLeft={
+                <>
+                  <span
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                      s.is_active ? "bg-done-bg text-done" : "bg-wash text-muted",
+                    )}
+                  >
+                    {s.is_active ? "Ativo" : "Inativo"}
+                  </span>
+                  {s.version ? (
+                    <span className="rounded bg-wash px-1.5 py-0.5 text-[10px] text-muted">
+                      v{s.version}
+                    </span>
+                  ) : null}
+                </>
+              }
+              actions={renderSystemActions(s)}
+              title={
+                <button
+                  type="button"
+                  onClick={() => setViewId(s.id)}
+                  className="block text-left text-navy hover:text-brand hover:underline"
+                >
+                  {s.name}
+                </button>
+              }
+              subtitle={s.description || "Sem descrição"}
+              fields={[
+                { label: "Planos", value: `${s.plans_count} plano(s)` },
+                { label: "Empresa", value: s.company || "—" },
+              ]}
             />
-          </RowActions>,
-        ])}
-      />
+          )}
+        />
+      )}
       <Pagination page={data?.page || page} perPage={data?.per_page || 25} total={data?.total || systems.length} onPage={setPage} />
 
       <Modal open={viewId != null} onClose={() => setViewId(null)} title={view?.name || "Sistema"} wide>

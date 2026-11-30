@@ -1,12 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Eye, Trash2 } from "lucide-react";
+import { Download, Eye, Trash2, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PageTitle } from "@/components/layout/AppShell";
 import { DataTable } from "@/components/ui/DataTable";
 import { Pagination } from "@/components/ui/Pagination";
 import { IconAction, RowActions } from "@/components/ui/RowActions";
+import { CardsView, EntityCard, useViewMode, ViewModeToggle } from "@/components/ui/ViewMode";
 import { flask, type PageRes } from "@/lib/api";
 import { formatBRL } from "@/lib/format";
 import { useColFilters } from "@/lib/use-col-filters";
@@ -65,6 +66,7 @@ export default function PSPage() {
   const [page, setPage] = useState(1);
   const [draftFilters, setDraftFilters] = useState<PsFilters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<PsFilters>(EMPTY_FILTERS);
+  const [viewMode, setViewMode] = useViewMode("computicket.ps.viewMode");
   const { colQuery, colFilters, onFiltersChange } = useColFilters();
   const filterQuery = psFilterQuery(filters);
   useEffect(() => setPage(1), [q, colFilters, filterQuery]);
@@ -82,9 +84,43 @@ export default function PSPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["ps"] }),
   });
 
+  const renderPsActions = (i: Item) => (
+    <RowActions key={i.id}>
+      {i.path ? (
+        <>
+          <IconAction
+            label="Visualizar"
+            icon={Eye}
+            onClick={() => void flask.open(`/ps/api/view/${encodeURIComponent(i.path!)}`)}
+          />
+          <IconAction
+            label="Baixar"
+            icon={Download}
+            onClick={() => void flask.download(`/ps/api/download/${encodeURIComponent(i.path!)}`)}
+          />
+          <IconAction
+            label="Excluir"
+            icon={Trash2}
+            danger
+            onClick={() => {
+              if (window.confirm(`Excluir ${i.name}?`)) remove.mutate(i.path || "");
+            }}
+          />
+        </>
+      ) : (
+        <span className="text-xs text-muted" title="PDF não encontrado em /app/ps">
+          Sem PDF
+        </span>
+      )}
+    </RowActions>
+  );
+
   return (
     <div>
-      <PageTitle>PS</PageTitle>
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <PageTitle className="mb-0">PS</PageTitle>
+        <ViewModeToggle value={viewMode} onChange={setViewMode} />
+      </div>
       {error ? <p className="mb-4 text-sm text-open">{(error as Error).message}</p> : null}
       <form
         className="mb-4 grid gap-3 rounded-2xl border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-6"
@@ -170,61 +206,85 @@ export default function PSPage() {
           </button>
         </div>
       </form>
-      <DataTable
-        id="ps-v2"
-        loading={isLoading}
-        refreshing={isFetching}
-        searchPlaceholder="Buscar por PS, cliente, técnico ou origem…"
-        searchValue={q}
-        onSearch={setQ}
-        onFiltersChange={onFiltersChange}
-        columnMeta={{
-          Cliente: { field: "client_name" },
-          Valor: { field: "value", filter: "number" },
-          Técnico: { field: "technician_name" },
-          Origem: { field: "source", filter: "select" },
-          Emissão: { field: "issued_at", filter: "date" },
-          Ações: { sortable: false, filter: false },
-        }}
-        columns={["PS", "Cliente", "Valor", "Técnico", "Origem", "Emissão", "Ações"]}
-        rows={(data?.items || []).map((i) => [
-          i.ps_number || i.name,
-          i.client_name || "—",
-          formatBRL(i.value),
-          i.technician_name || "—",
-          i.source,
-          formatDate(i.issued_at),
-          <RowActions key={i.id}>
-            {i.path ? (
-              <>
-                <IconAction
-                  label="Visualizar"
-                  icon={Eye}
-                  onClick={() => void flask.open(`/ps/api/view/${encodeURIComponent(i.path!)}`)}
-                />
-                <IconAction
-                  label="Baixar"
-                  icon={Download}
-                  onClick={() => void flask.download(`/ps/api/download/${encodeURIComponent(i.path!)}`)}
-                />
-                <IconAction
-                  label="Excluir"
-                  icon={Trash2}
-                  danger
-                  onClick={() => {
-                    if (window.confirm(`Excluir ${i.name}?`)) remove.mutate(i.path || "");
-                  }}
-                />
-              </>
-            ) : (
-              <span className="text-xs text-muted" title="PDF não encontrado em /app/ps">
-                Sem PDF
-              </span>
-            )}
-          </RowActions>,
-        ])}
-        empty="Nenhuma PS encontrada"
-      />
+      {viewMode === "table" ? (
+        <DataTable
+          id="ps-v2"
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por PS, cliente, técnico ou origem…"
+          searchValue={q}
+          onSearch={setQ}
+          onFiltersChange={onFiltersChange}
+          columnMeta={{
+            Cliente: { field: "client_name" },
+            Valor: { field: "value", filter: "number" },
+            Técnico: { field: "technician_name" },
+            Origem: { field: "source", filter: "select" },
+            Emissão: { field: "issued_at", filter: "date" },
+            Ações: { sortable: false, filter: false },
+          }}
+          columns={["PS", "Cliente", "Valor", "Técnico", "Origem", "Emissão", "Ações"]}
+          rows={(data?.items || []).map((i) => [
+            i.ps_number || i.name,
+            i.client_name || "—",
+            formatBRL(i.value),
+            i.technician_name || "—",
+            i.source,
+            formatDate(i.issued_at),
+            renderPsActions(i),
+          ])}
+          empty="Nenhuma PS encontrada"
+        />
+      ) : (
+        <CardsView
+          items={data?.items || []}
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por PS, cliente, técnico ou origem…"
+          searchValue={q}
+          onSearch={setQ}
+          empty="Nenhuma PS encontrada"
+          keyExtractor={(i) => i.id}
+          renderCard={(i) => (
+            <EntityCard
+              headerLeft={
+                <>
+                  <span className="rounded-full bg-wash px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+                    {i.source || "PS"}
+                  </span>
+                  {!i.path ? (
+                    <span className="rounded bg-warn-bg px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-warn-fg">
+                      Sem PDF
+                    </span>
+                  ) : null}
+                </>
+              }
+              actions={renderPsActions(i)}
+              title={i.ps_number || i.name}
+              fields={[
+                { label: "Cliente", value: i.client_name || "—" },
+                {
+                  label: "Técnico",
+                  value: (
+                    <span className="inline-flex items-center gap-1">
+                      <UserRound className="h-3 w-3 shrink-0 text-muted" />
+                      <span className="truncate">{i.technician_name || "—"}</span>
+                    </span>
+                  ),
+                },
+                { label: "Origem", value: i.source || "—" },
+                { label: "Emissão", value: formatDate(i.issued_at) },
+              ]}
+              footer={
+                <>
+                  <span>{formatDate(i.issued_at)}</span>
+                  <span className="font-semibold text-ink">{formatBRL(i.value)}</span>
+                </>
+              }
+            />
+          )}
+        />
+      )}
       <Pagination page={data?.page || page} perPage={data?.per_page || 25} total={data?.total || 0} onPage={setPage} />
     </div>
   );

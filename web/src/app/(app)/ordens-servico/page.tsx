@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, CheckCircle, FileText, Plus, Printer } from "lucide-react";
+import { Ban, CheckCircle, FileText, Plus, Printer, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PageTitle } from "@/components/layout/AppShell";
 import { CancelServiceOrderDialog } from "@/components/service-orders/CancelServiceOrderDialog";
@@ -11,6 +11,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Pagination } from "@/components/ui/Pagination";
 import { IconAction, ViewAction, PrimaryRowAction, RowActions } from "@/components/ui/RowActions";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
+import { CardsView, EntityCard, useViewMode, ViewModeToggle } from "@/components/ui/ViewMode";
 import { flask } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/cn";
@@ -80,6 +81,7 @@ export default function OSPage() {
   const [cancelTarget, setCancelTarget] = useState<OsRow | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelError, setCancelError] = useState("");
+  const [viewMode, setViewMode] = useViewMode("computicket.ordens-servico.viewMode");
   const { colQuery, colFilters, onFiltersChange } = useColFilters();
   useEffect(() => setPage(1), [q, colFilters]);
   const { data, error, isLoading, isFetching } = useQuery({
@@ -348,11 +350,27 @@ export default function OSPage() {
     onError: (e) => setFormError(e instanceof Error ? e.message : "Erro ao finalizar"),
   });
 
+  const renderOsActions = (o: OsRow) => (
+    <RowActions key={o.id}>
+      <ViewAction onClick={() => setView(o)} />
+      {!o.cancelled ? (
+        <PrimaryRowAction onClick={() => void openFinalize(o.codigo)}>
+          <CheckCircle className="h-3.5 w-3.5" />
+          Finalizar
+        </PrimaryRowAction>
+      ) : null}
+      {isAdmin && !o.cancelled ? (
+        <IconAction label="Cancelar OS" icon={Ban} danger onClick={() => openCancel(o)} />
+      ) : null}
+    </RowActions>
+  );
+
   return (
     <div>
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
         <PageTitle className="mb-0">Ordens de Serviço</PageTitle>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <ViewModeToggle value={viewMode} onChange={setViewMode} />
           <button
             type="button"
             onClick={() => {
@@ -377,38 +395,98 @@ export default function OSPage() {
       </div>
       {error ? <p className="mb-4 text-sm text-open">{(error as Error).message}</p> : null}
       {successMsg ? <p className="mb-4 text-sm text-done">{successMsg}</p> : null}
-      <DataTable
-        id="ordens-servico"
-        loading={isLoading}
-        refreshing={isFetching}
-        searchPlaceholder="Buscar por código, cliente, técnico…"
-        searchValue={q}
-        onSearch={setQ}
-        onFiltersChange={onFiltersChange}
-        columnMeta={{ Status: { filter: "select" }, Ações: { sortable: false, filter: false } }}
-        columns={["Código", "Cliente", "Técnico", "Valor", "Status", "Conclusão", "Ações"]}
-        rows={(data?.items || []).map((o) => [
-          o.codigo,
-          o.client_name,
-          o.technician_name,
-          formatBRL(o.value),
-          o.status_text,
-          o.completion_date,
-          <RowActions key={o.id}>
-            <ViewAction onClick={() => setView(o)} />
-            {!o.cancelled ? (
-              <PrimaryRowAction onClick={() => void openFinalize(o.codigo)}>
-                <CheckCircle className="h-3.5 w-3.5" />
-                Finalizar
-              </PrimaryRowAction>
-            ) : null}
-            {isAdmin && !o.cancelled ? (
-              <IconAction label="Cancelar OS" icon={Ban} danger onClick={() => openCancel(o)} />
-            ) : null}
-          </RowActions>,
-        ])}
-        empty="Nenhuma ordem finalizada"
-      />
+      {viewMode === "table" ? (
+        <DataTable
+          id="ordens-servico"
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por código, cliente, técnico…"
+          searchValue={q}
+          onSearch={setQ}
+          onFiltersChange={onFiltersChange}
+          columnMeta={{ Status: { filter: "select" }, Ações: { sortable: false, filter: false } }}
+          columns={["Código", "Cliente", "Técnico", "Valor", "Status", "Conclusão", "Ações"]}
+          rows={(data?.items || []).map((o) => [
+            o.codigo,
+            o.client_name,
+            o.technician_name,
+            formatBRL(o.value),
+            o.status_text,
+            o.completion_date,
+            renderOsActions(o),
+          ])}
+          empty="Nenhuma ordem finalizada"
+        />
+      ) : (
+        <CardsView
+          items={data?.items || []}
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por código, cliente, técnico…"
+          searchValue={q}
+          onSearch={setQ}
+          empty="Nenhuma ordem finalizada"
+          keyExtractor={(o) => o.id}
+          renderCard={(o) => (
+            <EntityCard
+              headerLeft={
+                <>
+                  <span className="text-xs font-semibold text-muted">#{o.codigo}</span>
+                  <span
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                      o.cancelled ? "bg-open-bg text-open" : "bg-done-bg text-done",
+                    )}
+                  >
+                    {o.status_text}
+                  </span>
+                  {o.ps_number ? (
+                    <span className="rounded bg-wash px-1.5 py-0.5 text-[10px] text-muted">
+                      PS {o.ps_number}
+                    </span>
+                  ) : null}
+                </>
+              }
+              actions={renderOsActions(o)}
+              title={
+                <button
+                  type="button"
+                  onClick={() => setView(o)}
+                  className="block text-left text-navy hover:text-brand hover:underline"
+                >
+                  {o.client_name}
+                </button>
+              }
+              fields={[
+                {
+                  label: "Técnico",
+                  value: (
+                    <span className="inline-flex items-center gap-1">
+                      <UserRound className="h-3 w-3 shrink-0 text-muted" />
+                      <span className="truncate">{o.technician_name || "—"}</span>
+                    </span>
+                  ),
+                },
+                { label: "PS", value: o.ps_number || "—" },
+                {
+                  label: "Contrato",
+                  value: o.has_contract ? (o.no_charge ? "Sim · isento" : "Sim") : "Não",
+                },
+                {
+                  label: "Produtos",
+                  value: Number(o.products_value || 0) > 0 ? formatBRL(o.products_value) : "—",
+                },
+              ]}
+              footer={
+                <>
+                  <span>{o.completion_date || "—"}</span>
+                  <span className="font-semibold text-ink">{formatBRL(o.value)}</span>
+                </>
+              }
+            />
+          )}
+        />
+      )}
       <Pagination page={data?.page || page} perPage={data?.per_page || 20} total={data?.total || 0} onPage={setPage} />
 
       <CancelServiceOrderDialog

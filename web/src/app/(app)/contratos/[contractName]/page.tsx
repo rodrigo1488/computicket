@@ -9,6 +9,7 @@ import { DataTable, Kpi } from "@/components/ui/DataTable";
 import { Modal } from "@/components/ui/Modal";
 import { DeleteAction, EditAction, RowActions } from "@/components/ui/RowActions";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
+import { CardsView, EntityCard, useViewMode, ViewModeToggle } from "@/components/ui/ViewMode";
 import { flask } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { formatBRL, parseMoney } from "@/lib/format";
@@ -98,6 +99,7 @@ export default function ContratoDetalhePage() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [form, setForm] = useState<ClientForm>(emptyForm);
   const [formError, setFormError] = useState("");
+  const [viewMode, setViewMode] = useViewMode("computicket.contrato-detalhe.viewMode");
 
   const { data, isLoading, isFetching, error } = useQuery({
     queryKey: ["contract", contractName],
@@ -191,6 +193,33 @@ export default function ContratoDetalhePage() {
 
   const searchResults = searchQuery.data?.clients || [];
 
+  const renderClientActions = (c: ContractClient) =>
+    isAdmin ? (
+      <RowActions key={`a-${c.id}`}>
+        <EditAction
+          onClick={() => {
+            setForm({
+              product: c.product || "",
+              start_date: c.start_date || "",
+              end_date: c.end_date || "",
+              value: c.value != null ? String(c.value) : "",
+              status: c.status === "cancelado" ? "cancelado" : "ativo",
+              notes: c.notes || "",
+            });
+            setFormError("");
+            setEdit(c);
+          }}
+        />
+        <DeleteAction
+          onClick={() => {
+            if (confirm(`Remover ${c.name} deste contrato?`)) {
+              removeClient.mutate(c.id);
+            }
+          }}
+        />
+      </RowActions>
+    ) : null;
+
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -200,19 +229,22 @@ export default function ContratoDetalhePage() {
           </Link>
           <PageTitle>{contractName || "Contrato"}</PageTitle>
         </div>
-        {isAdmin ? (
-          <button
-            type="button"
-            onClick={() => {
-              setForm(emptyForm);
-              setFormError("");
-              setAdding(true);
-            }}
-            className="inline-flex items-center gap-2 rounded-xl bg-inverse px-4 py-2.5 text-sm font-medium text-on-inverse"
-          >
-            <Plus className="h-4 w-4" /> Adicionar cliente
-          </button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <ViewModeToggle value={viewMode} onChange={setViewMode} />
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={() => {
+                setForm(emptyForm);
+                setFormError("");
+                setAdding(true);
+              }}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-inverse px-4 text-sm font-medium text-on-inverse"
+            >
+              <Plus className="h-4 w-4" /> Adicionar cliente
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="mb-8 grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -226,7 +258,7 @@ export default function ContratoDetalhePage() {
         <p className="mb-4 text-sm text-open">
           Não foi possível carregar o contrato. {(error as Error).message}
         </p>
-      ) : (
+      ) : viewMode === "table" ? (
         <DataTable
           id={`contrato-${contractName}`}
           loading={isLoading}
@@ -250,35 +282,46 @@ export default function ContratoDetalhePage() {
             <span key={`s-${c.id}`} className={`text-sm font-medium ${statusClass(c)}`}>
               {statusLabel(c)}
             </span>,
-            isAdmin ? (
-              <RowActions key={`a-${c.id}`}>
-                <EditAction
-                  onClick={() => {
-                    setForm({
-                      product: c.product || "",
-                      start_date: c.start_date || "",
-                      end_date: c.end_date || "",
-                      value: c.value != null ? String(c.value) : "",
-                      status: c.status === "cancelado" ? "cancelado" : "ativo",
-                      notes: c.notes || "",
-                    });
-                    setFormError("");
-                    setEdit(c);
-                  }}
-                />
-                <DeleteAction
-                  onClick={() => {
-                    if (confirm(`Remover ${c.name} deste contrato?`)) {
-                      removeClient.mutate(c.id);
-                    }
-                  }}
-                />
-              </RowActions>
-            ) : (
-              "—"
-            ),
+            renderClientActions(c) || "—",
           ])}
           empty="Nenhum cliente neste contrato"
+        />
+      ) : (
+        <CardsView
+          items={clients}
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar cliente, produto, documento…"
+          searchValue={q}
+          onSearch={setQ}
+          empty="Nenhum cliente neste contrato"
+          keyExtractor={(c) => c.id}
+          renderCard={(c) => (
+            <EntityCard
+              headerLeft={
+                <span className={`rounded-full bg-wash px-2.5 py-0.5 text-[11px] font-semibold ${statusClass(c)}`}>
+                  {statusLabel(c)}
+                </span>
+              }
+              actions={renderClientActions(c)}
+              title={c.name}
+              subtitle={[c.document, c.phone].filter(Boolean).join(" · ") || undefined}
+              fields={[
+                { label: "Produto", value: c.product || "—" },
+                { label: "Início", value: c.start_date_br || "—" },
+                { label: "Fim", value: c.end_date_br || "—" },
+                { label: "Observações", value: c.notes || c.email || "—" },
+              ]}
+              footer={
+                <>
+                  <span>Valor</span>
+                  <span className="font-semibold text-ink">
+                    {c.value != null ? formatBRL(c.value) : "—"}
+                  </span>
+                </>
+              }
+            />
+          )}
         />
       )}
 

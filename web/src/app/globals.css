@@ -181,6 +181,187 @@ html.app-nudge-shake,
   }
 }
 
+/* ---------- Emojis animados de mensagem única no /chat (estilo WhatsApp) ---------- */
+@keyframes chat-emoji-pop {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.4;
+  }
+  55% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  80% {
+    transform: scale(0.95);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes chat-emoji-heartbeat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  12% {
+    transform: scale(1.22);
+  }
+  24% {
+    transform: scale(1);
+  }
+  36% {
+    transform: scale(1.16);
+  }
+  52% {
+    transform: scale(1);
+  }
+}
+
+@keyframes chat-emoji-bounce {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  20% {
+    transform: translateY(-7px) rotate(-6deg) scale(1.08);
+  }
+  40% {
+    transform: translateY(0) rotate(5deg) scale(0.98);
+  }
+  60% {
+    transform: translateY(-4px) rotate(-3deg) scale(1.04);
+  }
+  80% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes chat-emoji-flicker {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  25% {
+    transform: scale(1.12) rotate(-3deg);
+  }
+  50% {
+    transform: scale(0.97) rotate(3deg);
+  }
+  75% {
+    transform: scale(1.1) rotate(-2deg);
+  }
+}
+
+@keyframes chat-emoji-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  15% {
+    transform: rotate(14deg) scale(1.06);
+  }
+  30% {
+    transform: rotate(-12deg) scale(1.06);
+  }
+  45% {
+    transform: rotate(10deg) scale(1.04);
+  }
+  60% {
+    transform: rotate(-6deg) scale(1.02);
+  }
+  75% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes chat-emoji-shiver {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  15% {
+    transform: translateX(-3px) rotate(-3deg);
+  }
+  30% {
+    transform: translateX(3px) rotate(3deg);
+  }
+  45% {
+    transform: translateX(-2px) rotate(-2deg);
+  }
+  60% {
+    transform: translateX(2px) rotate(2deg);
+  }
+  75% {
+    transform: translateX(0) rotate(0deg);
+  }
+}
+
+@keyframes chat-emoji-float {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-5px) scale(1.06);
+  }
+}
+
+.chat-emoji-single {
+  display: inline-block;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.chat-emoji-anim-heartbeat {
+  animation:
+    chat-emoji-pop 0.42s cubic-bezier(0.22, 1.4, 0.36, 1) both,
+    chat-emoji-heartbeat 1.5s ease-in-out 0.42s infinite;
+}
+
+.chat-emoji-anim-bounce {
+  animation:
+    chat-emoji-pop 0.42s cubic-bezier(0.22, 1.4, 0.36, 1) both,
+    chat-emoji-bounce 1.8s ease-in-out 0.42s infinite;
+}
+
+.chat-emoji-anim-flicker {
+  animation:
+    chat-emoji-pop 0.42s cubic-bezier(0.22, 1.4, 0.36, 1) both,
+    chat-emoji-flicker 1.35s ease-in-out 0.42s infinite;
+}
+
+.chat-emoji-anim-wiggle {
+  animation:
+    chat-emoji-pop 0.42s cubic-bezier(0.22, 1.4, 0.36, 1) both,
+    chat-emoji-wiggle 2s ease-in-out 0.42s infinite;
+}
+
+.chat-emoji-anim-shiver {
+  animation:
+    chat-emoji-pop 0.42s cubic-bezier(0.22, 1.4, 0.36, 1) both,
+    chat-emoji-shiver 1.7s ease-in-out 0.42s infinite;
+}
+
+.chat-emoji-anim-float {
+  animation:
+    chat-emoji-pop 0.42s cubic-bezier(0.22, 1.4, 0.36, 1) both,
+    chat-emoji-float 2.2s ease-in-out 0.42s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-emoji-single,
+  .chat-emoji-anim-heartbeat,
+  .chat-emoji-anim-bounce,
+  .chat-emoji-anim-flicker,
+  .chat-emoji-anim-wiggle,
+  .chat-emoji-anim-shiver,
+  .chat-emoji-anim-float {
+    animation: none;
+  }
+}
+
 /* ---------- Texto rico (orÃ§amentos): editor Tiptap e exibiÃ§Ã£o segura ---------- */
 .rich-text {
   line-height: 1.55;

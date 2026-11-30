@@ -9,6 +9,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Pagination } from "@/components/ui/Pagination";
 import { EditAction, RowActions } from "@/components/ui/RowActions";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
+import { CardsView, EntityCard, useViewMode, ViewModeToggle } from "@/components/ui/ViewMode";
 import { flask, type PageRes } from "@/lib/api";
 import { formatBRL } from "@/lib/format";
 import { useColFilters } from "@/lib/use-col-filters";
@@ -23,6 +24,7 @@ export default function ServicosPage() {
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ name: "", description: "", hourly_rate: "" });
   const [formError, setFormError] = useState("");
+  const [viewMode, setViewMode] = useViewMode("computicket.servicos.viewMode");
   const { colQuery, colFilters, onFiltersChange } = useColFilters();
 
   useEffect(() => setPage(1), [q, colFilters]);
@@ -54,49 +56,83 @@ export default function ServicosPage() {
     onError: (e) => setFormError(e instanceof Error ? e.message : "Erro ao salvar"),
   });
 
+  const renderServiceActions = (s: S) => (
+    <RowActions key={s.id}>
+      <EditAction
+        onClick={() => {
+          setForm({ name: s.name, description: s.description || "", hourly_rate: String(s.hourly_rate ?? "") });
+          setFormError("");
+          setCreating(false);
+          setEdit(s);
+        }}
+      />
+    </RowActions>
+  );
+
   return (
     <div>
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
         <PageTitle className="mb-0">Serviços</PageTitle>
-        <button
-          type="button"
-          onClick={() => {
-            setForm({ name: "", description: "", hourly_rate: "" });
-            setFormError("");
-            setCreating(true);
-            setEdit(null);
-          }}
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-inverse px-4 text-sm font-medium text-on-inverse"
-        >
-          <Plus className="h-4 w-4" />
-          Novo serviço
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ViewModeToggle value={viewMode} onChange={setViewMode} />
+          <button
+            type="button"
+            onClick={() => {
+              setForm({ name: "", description: "", hourly_rate: "" });
+              setFormError("");
+              setCreating(true);
+              setEdit(null);
+            }}
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-inverse px-4 text-sm font-medium text-on-inverse"
+          >
+            <Plus className="h-4 w-4" />
+            Novo serviço
+          </button>
+        </div>
       </div>
-      <DataTable
-        id="servicos"
-        loading={isLoading}
-        refreshing={isFetching}
-        searchPlaceholder="Buscar por nome, descrição…"
-        searchValue={q}
-        onSearch={setQ}
-        onFiltersChange={onFiltersChange}
-        columns={["Nome", "Descrição", "Valor hora", "Ações"]}
-        rows={(data?.items || []).map((s) => [
-          s.name,
-          s.description || "—",
-          formatBRL(s.hourly_rate),
-          <RowActions key={s.id}>
-            <EditAction
-              onClick={() => {
-                setForm({ name: s.name, description: s.description || "", hourly_rate: String(s.hourly_rate ?? "") });
-                setFormError("");
-                setCreating(false);
-                setEdit(s);
-              }}
+      {viewMode === "table" ? (
+        <DataTable
+          id="servicos"
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por nome, descrição…"
+          searchValue={q}
+          onSearch={setQ}
+          onFiltersChange={onFiltersChange}
+          columns={["Nome", "Descrição", "Valor hora", "Ações"]}
+          rows={(data?.items || []).map((s) => [
+            s.name,
+            s.description || "—",
+            formatBRL(s.hourly_rate),
+            renderServiceActions(s),
+          ])}
+        />
+      ) : (
+        <CardsView
+          items={data?.items || []}
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por nome, descrição…"
+          searchValue={q}
+          onSearch={setQ}
+          empty="Nenhum serviço encontrado"
+          keyExtractor={(s) => s.id}
+          renderCard={(s) => (
+            <EntityCard
+              headerLeft={<span className="text-xs font-semibold text-muted">#{s.id}</span>}
+              actions={renderServiceActions(s)}
+              title={s.name}
+              subtitle={s.description || "Sem descrição"}
+              footer={
+                <>
+                  <span>Valor hora</span>
+                  <span className="font-semibold text-ink">{formatBRL(s.hourly_rate)}</span>
+                </>
+              }
             />
-          </RowActions>,
-        ])}
-      />
+          )}
+        />
+      )}
       <Pagination page={data?.page || page} perPage={data?.per_page || 25} total={data?.total || 0} onPage={setPage} />
 
       <Modal

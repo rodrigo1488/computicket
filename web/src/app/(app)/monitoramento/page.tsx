@@ -9,6 +9,7 @@ import { DataTable, Kpi } from "@/components/ui/DataTable";
 import { Modal } from "@/components/ui/Modal";
 import { Pagination } from "@/components/ui/Pagination";
 import { IconAction, RowActions } from "@/components/ui/RowActions";
+import { CardsView, EntityCard, useViewMode, ViewModeToggle } from "@/components/ui/ViewMode";
 import { flask } from "@/lib/api";
 import { applyColFilters, applyTextSearch } from "@/lib/col-filters";
 import { flaskSocketOptions, getFlaskSocketConfig } from "@/lib/flask-socket";
@@ -76,6 +77,7 @@ export default function MonitoramentoPage() {
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const [mapTech, setMapTech] = useState<Tech | null>(null);
+  const [viewMode, setViewMode] = useViewMode("computicket.monitoramento.viewMode");
   const { colFilters, onFiltersChange } = useColFilters();
   const perPage = 25;
 
@@ -117,8 +119,13 @@ export default function MonitoramentoPage() {
 
   return (
     <div>
-      <PageTitle>Monitoramento</PageTitle>
-      <p className="mb-6 text-sm text-muted">Última localização registrada de cada técnico</p>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <PageTitle className="mb-1">Monitoramento</PageTitle>
+          <p className="text-sm text-muted">Última localização registrada de cada técnico</p>
+        </div>
+        <ViewModeToggle value={viewMode} onChange={setViewMode} />
+      </div>
       {error ? <p className="mb-4 text-sm text-open">{(error as Error).message}</p> : null}
       <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Kpi label="Usuários" value={techs.length} />
@@ -129,55 +136,123 @@ export default function MonitoramentoPage() {
           value={dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—"}
         />
       </div>
-      <DataTable
-        id="monitoramento"
-        loading={isLoading}
-        refreshing={isFetching}
-        searchPlaceholder="Buscar por técnico, status…"
-        searchValue={q}
-        onSearch={setQ}
-        onFiltersChange={onFiltersChange}
-        columnMeta={{
-          Status: { filter: "select", options: [{ value: "Online", label: "Online" }, { value: "Offline", label: "Offline" }] },
-          Ações: { sortable: false, filter: false },
-        }}
-        columns={["Técnico", "Status", "Última localização", "Atualizado", "Ações"]}
-        rows={paged.map((t) => {
-          const name = t.user_name || t.name || String(t.user_id || "—");
-          return [
-            <div key={`${t.user_id}-name`}>
-              <p className="font-medium">{name}</p>
-              {t.user_role ? <p className="text-xs capitalize text-muted">{t.user_role}</p> : null}
-            </div>,
-            <span
-              key={`${t.user_id}-st`}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium",
-                t.is_online ? "bg-done-bg text-done" : "bg-wash text-muted",
-              )}
-            >
-              <span className={cn("h-1.5 w-1.5 rounded-full", t.is_online ? "bg-done" : "bg-muted")} />
-              {t.is_online ? "Online" : "Offline"}
-            </span>,
-            <span key={`${t.user_id}-loc`} className="inline-flex items-start gap-2">
-              <MapPin className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", hasCoords(t) ? "text-brand" : "text-muted")} />
-              <span>
-                {locationLabel(t)}
-                {hasCoords(t) && t.accuracy ? (
-                  <span className="mt-0.5 block text-xs text-muted">Precisão: {Math.round(t.accuracy)} m</span>
+      {viewMode === "table" ? (
+        <DataTable
+          id="monitoramento"
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por técnico, status…"
+          searchValue={q}
+          onSearch={setQ}
+          onFiltersChange={onFiltersChange}
+          columnMeta={{
+            Status: { filter: "select", options: [{ value: "Online", label: "Online" }, { value: "Offline", label: "Offline" }] },
+            Ações: { sortable: false, filter: false },
+          }}
+          columns={["Técnico", "Status", "Última localização", "Atualizado", "Ações"]}
+          rows={paged.map((t) => {
+            const name = t.user_name || t.name || String(t.user_id || "—");
+            return [
+              <div key={`${t.user_id}-name`}>
+                <p className="font-medium">{name}</p>
+                {t.user_role ? <p className="text-xs capitalize text-muted">{t.user_role}</p> : null}
+              </div>,
+              <span
+                key={`${t.user_id}-st`}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium",
+                  t.is_online ? "bg-done-bg text-done" : "bg-wash text-muted",
+                )}
+              >
+                <span className={cn("h-1.5 w-1.5 rounded-full", t.is_online ? "bg-done" : "bg-muted")} />
+                {t.is_online ? "Online" : "Offline"}
+              </span>,
+              <span key={`${t.user_id}-loc`} className="inline-flex items-start gap-2">
+                <MapPin className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", hasCoords(t) ? "text-brand" : "text-muted")} />
+                <span>
+                  {locationLabel(t)}
+                  {hasCoords(t) && t.accuracy ? (
+                    <span className="mt-0.5 block text-xs text-muted">Precisão: {Math.round(t.accuracy)} m</span>
+                  ) : null}
+                </span>
+              </span>,
+              formatLastSeen(t),
+              <RowActions key={`${t.user_id}-act`}>
+                {hasCoords(t) ? (
+                  <IconAction label="Abrir mapa" icon={MapPin} onClick={() => setMapTech(t)} />
                 ) : null}
-              </span>
-            </span>,
-            formatLastSeen(t),
-            <RowActions key={`${t.user_id}-act`}>
-              {hasCoords(t) ? (
-                <IconAction label="Abrir mapa" icon={MapPin} onClick={() => setMapTech(t)} />
-              ) : null}
-            </RowActions>,
-          ];
-        })}
-        empty="Nenhum técnico com localização registrada"
-      />
+              </RowActions>,
+            ];
+          })}
+          empty="Nenhum técnico com localização registrada"
+        />
+      ) : (
+        <CardsView
+          items={paged}
+          loading={isLoading}
+          refreshing={isFetching}
+          searchPlaceholder="Buscar por técnico, status…"
+          searchValue={q}
+          onSearch={setQ}
+          empty="Nenhum técnico com localização registrada"
+          keyExtractor={(t, idx) => t.user_id ?? idx}
+          renderCard={(t) => {
+            const name = t.user_name || t.name || String(t.user_id || "—");
+            return (
+              <EntityCard
+                headerLeft={
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium",
+                      t.is_online ? "bg-done-bg text-done" : "bg-wash text-muted",
+                    )}
+                  >
+                    <span className={cn("h-1.5 w-1.5 rounded-full", t.is_online ? "bg-done" : "bg-muted")} />
+                    {t.is_online ? "Online" : "Offline"}
+                  </span>
+                }
+                actions={
+                  hasCoords(t) ? (
+                    <RowActions>
+                      <IconAction label="Abrir mapa" icon={MapPin} onClick={() => setMapTech(t)} />
+                    </RowActions>
+                  ) : undefined
+                }
+                title={name}
+                subtitle={t.user_role ? <span className="capitalize">{t.user_role}</span> : undefined}
+                fields={[
+                  {
+                    label: "Última localização",
+                    fullWidth: true,
+                    value: (
+                      <span className="inline-flex items-center gap-1.5">
+                        <MapPin className={cn("h-3 w-3 shrink-0", hasCoords(t) ? "text-brand" : "text-muted")} />
+                        <span className="truncate">{locationLabel(t)}</span>
+                      </span>
+                    ),
+                  },
+                  {
+                    label: "Precisão",
+                    value: hasCoords(t) && t.accuracy ? `${Math.round(t.accuracy)} m` : "—",
+                  },
+                  {
+                    label: "Coordenadas",
+                    value: hasCoords(t)
+                      ? `${Number(t.latitude).toFixed(4)}, ${Number(t.longitude).toFixed(4)}`
+                      : "—",
+                  },
+                ]}
+                footer={
+                  <>
+                    <span>Atualizado</span>
+                    <span className="font-medium text-ink">{formatLastSeen(t)}</span>
+                  </>
+                }
+              />
+            );
+          }}
+        />
+      )}
       <Pagination page={page} perPage={perPage} total={filtered.length} onPage={setPage} />
       <LocationModal tech={mapTech} onClose={() => setMapTech(null)} />
     </div>
