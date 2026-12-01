@@ -661,12 +661,15 @@ def _open_ordemservico(p: dict) -> dict:
 		raise UniplusPermanentError("Cliente inválido") from exc
 	descricaoitem = _txt(p.get("descricaoitem") or p.get("equipamento"))
 	problemadescrito = _txt(p.get("problemadescrito") or p.get("problema"))
+	senha = _txt(p.get("senha") or p.get("extra4"))
 	if not client_id:
 		raise UniplusPermanentError("Cliente é obrigatório")
 	if not descricaoitem:
 		raise UniplusPermanentError("Equipamento é obrigatório")
 	if not problemadescrito:
 		raise UniplusPermanentError("Problema descrito é obrigatório")
+	if not senha:
+		raise UniplusPermanentError("Senha é obrigatória")
 
 	solicitante = _txt(p.get("solicitante") or p.get("extra6"))
 	serial = _txt(p.get("numerofabricacao") or p.get("serial"))
@@ -777,7 +780,7 @@ def _open_ordemservico(p: dict) -> dict:
 							"", "", idatendente, caracteristicas,
 							now, _OS_STATUS_ABERTA, 0.0, new_codigo, now, _OS_FILIAL_ID, 0,
 							"", "",
-							serial, "", "", "", "- ", solicitante, "", "", "", "",
+							serial, "", "", senha, "- ", solicitante, "", "", "", "",
 							_OS_PRIORIDADE_ID, "", "", "", "", "",
 							0, serial, now.date(), 0, 0, 1, idatendente,
 							millis, 0.0, 0.0, 0.0,

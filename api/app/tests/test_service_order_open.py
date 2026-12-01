@@ -54,7 +54,7 @@ class ServiceOrderOpenTest(unittest.TestCase):
 			self.app.test_request_context(
 				"/ordens-servico/abrir",
 				method="POST",
-				json={"descricaoitem": "PC", "problemadescrito": "Travando"},
+				json={"descricaoitem": "PC", "problemadescrito": "Travando", "senha": "123"},
 			),
 			patch("flask_login.utils._get_user", return_value=self.user),
 		):
@@ -68,6 +68,24 @@ class ServiceOrderOpenTest(unittest.TestCase):
 		self.assertEqual(status, 400)
 		self.assertIn("Cliente", response.get_json()["error"])
 
+		with (
+			self.app.test_request_context(
+				"/ordens-servico/abrir",
+				method="POST",
+				json={"client_id": 10, "descricaoitem": "PC", "problemadescrito": "Travando"},
+			),
+			patch("flask_login.utils._get_user", return_value=self.user),
+		):
+			from app.blueprints.service_orders import open_service_order
+
+			response = open_service_order()
+		if isinstance(response, tuple):
+			response, status = response
+		else:
+			status = response.status_code
+		self.assertEqual(status, 400)
+		self.assertIn("Senha", response.get_json()["error"])
+
 	def test_opens_via_uniplus_agent(self):
 		conn, cursor = self._pg_conn()
 		with (
@@ -78,6 +96,7 @@ class ServiceOrderOpenTest(unittest.TestCase):
 					"client_id": 10,
 					"descricaoitem": "Notebook Acer",
 					"problemadescrito": "Não liga",
+					"senha": "1234",
 					"solicitante": "Willian",
 				},
 			),
@@ -110,6 +129,7 @@ class ServiceOrderOpenTest(unittest.TestCase):
 		self.assertEqual(job_type, "open_ordemservico")
 		self.assertEqual(job_payload["client_id"], 10)
 		self.assertEqual(job_payload["descricaoitem"], "Notebook Acer")
+		self.assertEqual(job_payload["senha"], "1234")
 		self.assertEqual(job_payload["solicitante"], "Willian")
 		self.assertEqual(job_payload["external_user_id"], 51)
 		insert_calls = [
@@ -129,6 +149,7 @@ class ServiceOrderOpenTest(unittest.TestCase):
 					"client_id": 10,
 					"equipamento": "Impressora Epson",
 					"problema": "Seca",
+					"senha": "sem senha",
 					"serial": "SN",
 				},
 			),
@@ -162,6 +183,7 @@ class ServiceOrderOpenTest(unittest.TestCase):
 		self.assertEqual(params[4], "Seca")
 		self.assertEqual(params[7], 4322)
 		self.assertEqual(params[10], 2)
+		self.assertEqual(params[21], "sem senha")
 		self.assertEqual(params[35], "SN")
 		conn.commit.assert_called()
 

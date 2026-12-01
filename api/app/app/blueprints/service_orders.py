@@ -369,6 +369,7 @@ def _insert_open_ordemservico(cursor, payload: dict) -> dict:
 	client_id = int(payload["client_id"])
 	descricaoitem = _txt(payload.get("descricaoitem"))
 	problemadescrito = _txt(payload.get("problemadescrito"))
+	senha = _txt(payload.get("senha"))
 	solicitante = _txt(payload.get("solicitante"))
 	serial = _txt(payload.get("numerofabricacao"))
 	caracteristicas = _txt(payload.get("caracteristicas"))
@@ -451,7 +452,7 @@ def _insert_open_ordemservico(cursor, payload: dict) -> dict:
 			"", "", idatendente, caracteristicas,
 			now, OS_STATUS_ABERTA, 0.0, new_codigo, now, OS_FILIAL_ID, 0,
 			"", "",
-			serial, "", "", "", "- ", solicitante, "", "", "", "",
+			serial, "", "", senha, "- ", solicitante, "", "", "", "",
 			OS_PRIORIDADE_ID, "", "", "", "", "",
 			0, serial, now.date(), 0, 0, 1, idatendente,
 			millis, 0.0, 0.0, 0.0,
@@ -490,17 +491,21 @@ def open_service_order():
 		client_id = 0
 	descricaoitem = _txt(data.get("descricaoitem") or data.get("equipamento"))
 	problemadescrito = _txt(data.get("problemadescrito") or data.get("problema"))
+	senha = _txt(data.get("senha") or data.get("extra4"))
 	if not client_id:
 		return jsonify({"error": "Cliente é obrigatório"}), 400
 	if not descricaoitem:
 		return jsonify({"error": "Equipamento é obrigatório"}), 400
 	if not problemadescrito:
 		return jsonify({"error": "Problema descrito é obrigatório"}), 400
+	if not senha:
+		return jsonify({"error": "Senha é obrigatória"}), 400
 
 	payload = {
 		"client_id": client_id,
 		"descricaoitem": descricaoitem,
 		"problemadescrito": problemadescrito,
+		"senha": senha,
 		"solicitante": _txt(data.get("solicitante") or data.get("extra6")),
 		"numerofabricacao": _txt(data.get("numerofabricacao") or data.get("serial")),
 		"caracteristicas": _txt(data.get("caracteristicas")),
@@ -570,6 +575,7 @@ def open_service_order():
 		"technician_name": getattr(current_user, "name", None) or "",
 		"descricaoitem": descricaoitem,
 		"problemadescrito": problemadescrito,
+		"senha": senha,
 		"solicitante": payload.get("solicitante") or "",
 		"numerofabricacao": payload.get("numerofabricacao") or "",
 		"caracteristicas": payload.get("caracteristicas") or "",
@@ -593,6 +599,7 @@ def print_open_service_order():
 		problem=_txt(data.get("problemadescrito") or data.get("problema")),
 		responsible_name=_txt(data.get("technician_name")) or (getattr(current_user, "name", None) or "Técnico"),
 		opened_at=_txt(data.get("opened_at")) or datetime.now().strftime("%d/%m/%Y %H:%M"),
+		senha=_txt(data.get("senha") or data.get("extra4")),
 		solicitante=_txt(data.get("solicitante")),
 		serial=_txt(data.get("numerofabricacao") or data.get("serial")),
 		caracteristicas=_txt(data.get("caracteristicas")),

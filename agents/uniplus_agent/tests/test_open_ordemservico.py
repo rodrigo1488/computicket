@@ -22,6 +22,7 @@ class OpenOrdemservicoTest(unittest.TestCase):
 				"client_id": 10,
 				"descricaoitem": "Notebook Acer",
 				"problemadescrito": "Não liga",
+				"senha": "123",
 				"solicitante": "Willian",
 				"numerofabricacao": "SN123",
 				"external_user_id": 51,
@@ -42,6 +43,7 @@ class OpenOrdemservicoTest(unittest.TestCase):
 		self.assertEqual(params[4], "Não liga")
 		self.assertEqual(params[10], 2)
 		self.assertEqual(params[12], 17390)
+		self.assertEqual(params[21], "123")
 		self.assertEqual(params[23], "Willian")
 		self.assertEqual(params[35], "SN123")
 		self.assertEqual(params[79], "Inicialização")
@@ -50,9 +52,11 @@ class OpenOrdemservicoTest(unittest.TestCase):
 
 	def test_requires_equipment_and_problem(self):
 		with self.assertRaisesRegex(UniplusPermanentError, "Equipamento"):
-			_open_ordemservico({"client_id": 10, "problemadescrito": "X"})
+			_open_ordemservico({"client_id": 10, "problemadescrito": "X", "senha": "123"})
 		with self.assertRaisesRegex(UniplusPermanentError, "Problema"):
-			_open_ordemservico({"client_id": 10, "descricaoitem": "PC"})
+			_open_ordemservico({"client_id": 10, "descricaoitem": "PC", "senha": "123"})
+		with self.assertRaisesRegex(UniplusPermanentError, "Senha"):
+			_open_ordemservico({"client_id": 10, "descricaoitem": "PC", "problemadescrito": "X"})
 
 	def test_missing_client_is_permanent(self):
 		conn, _cursor = self._connection(client=None)
@@ -64,6 +68,7 @@ class OpenOrdemservicoTest(unittest.TestCase):
 				"client_id": 99,
 				"descricaoitem": "PC",
 				"problemadescrito": "Travando",
+				"senha": "123",
 			})
 
 	def test_finalize_with_products_skips_geroufinanceiro_and_creates_dav(self):

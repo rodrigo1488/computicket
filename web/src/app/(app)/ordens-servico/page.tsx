@@ -106,6 +106,7 @@ export default function OSPage() {
   const [clientId, setClientId] = useState("");
   const [equipamento, setEquipamento] = useState("");
   const [problema, setProblema] = useState("");
+  const [senha, setSenha] = useState("");
   const [solicitante, setSolicitante] = useState("");
   const [serial, setSerial] = useState("");
   const [caracteristicas, setCaracteristicas] = useState("");
@@ -119,6 +120,7 @@ export default function OSPage() {
     nomecliente: string;
     equipamento: string;
     problema: string;
+    senha?: string;
     solicitante: string;
     serial: string;
     caracteristicas: string;
@@ -215,6 +217,7 @@ export default function OSPage() {
     setClientId("");
     setEquipamento("");
     setProblema("");
+    setSenha("");
     setSolicitante("");
     setSerial("");
     setCaracteristicas("");
@@ -227,6 +230,7 @@ export default function OSPage() {
       if (!clientId) throw new Error("Selecione o cliente");
       if (!equipamento.trim()) throw new Error("Equipamento é obrigatório");
       if (!problema.trim()) throw new Error("Problema descrito é obrigatório");
+      if (!senha.trim()) throw new Error("Senha é obrigatória");
       return flask.post<{
         message?: string;
         codigo?: number | string;
@@ -236,6 +240,7 @@ export default function OSPage() {
         client_id: Number(clientId),
         descricaoitem: equipamento.trim(),
         problemadescrito: problema.trim(),
+        senha: senha.trim(),
         solicitante: solicitante.trim(),
         numerofabricacao: serial.trim(),
         caracteristicas: caracteristicas.trim(),
@@ -249,6 +254,7 @@ export default function OSPage() {
         nomecliente: res.nomecliente || "",
         equipamento: equipamento.trim(),
         problema: problema.trim(),
+        senha: senha.trim(),
         solicitante: solicitante.trim(),
         serial: serial.trim(),
         caracteristicas: caracteristicas.trim(),
@@ -273,6 +279,7 @@ export default function OSPage() {
         client_name: printJob.nomecliente,
         descricaoitem: printJob.equipamento,
         problemadescrito: printJob.problema,
+        senha: printJob.senha,
         solicitante: printJob.solicitante,
         numerofabricacao: printJob.serial,
         caracteristicas: printJob.caracteristicas,
@@ -816,6 +823,14 @@ export default function OSPage() {
             value={equipamento}
             onChange={setEquipamento}
             placeholder="Ex.: notebook acer aspire"
+            required
+          />
+          <UnderlineField
+            label="Senha do equipamento"
+            value={senha}
+            onChange={setSenha}
+            placeholder="Senha de acesso, PIN ou padrão"
+            required
           />
           <label className="block">
             <span className="text-[11px] font-medium tracking-[0.08em] text-muted uppercase">Problema descrito</span>

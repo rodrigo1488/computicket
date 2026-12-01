@@ -1836,6 +1836,7 @@ def generateOpenServiceOrderPDF(
     serial=None,
     caracteristicas=None,
     observacao=None,
+    senha=None,
     formato="a4",
 ):
     """Comprovante de abertura da OS em A4 ou bobina térmica 80mm."""
@@ -1901,6 +1902,8 @@ def generateOpenServiceOrderPDF(
         if solicitante:
             draw_block("Solicitante:", solicitante)
         draw_block("Equipamento:", equipment)
+        if senha:
+            draw_block("Senha:", senha)
         if serial:
             draw_block("Nº de série:", serial)
         if caracteristicas:
