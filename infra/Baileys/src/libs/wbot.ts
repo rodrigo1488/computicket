@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/node";
-import type { WASocket, WAVersion } from "baileys";
+import type { WASocket } from "baileys";
 
 import Whatsapp from "../models/Whatsapp";
 import { logger } from "../utils/logger";
@@ -14,6 +14,7 @@ import DeleteBaileysService from "../services/BaileysServices/DeleteBaileysServi
 import CloseTicketsByWhatsAppIdService from "../services/TicketServices/CloseTicketsByWhatsAppIdService";
 import NodeCache from 'node-cache';
 import { loadBaileys } from "./baileysModule";
+import { invalidateWaVersionCache, resolveWaVersion } from "./waVersion";
 
 // Usar pino diretamente ao invés de path interno do Baileys (compatível com Baileys 7.x)
 const loggerBaileys = pino({ 
@@ -39,15 +40,36 @@ const initializingSessions = new Map<number, boolean>();
 // Mapa para contagem de reconexões por sessão (backoff exponencial)
 const reconnectAttemptsMap = new Map<number, number>();
 
-// Cache da versão do Baileys — buscada apenas uma vez por processo,
-// evitando uma requisição HTTP externa a cada reconexão de sessão.
-let baileysVersionCache: { version: WAVersion; isLatest: boolean } | null = null;
+// Timers de reconexão pendentes por sessão (cancelados ao remover/reiniciar)
+const reconnectTimers = new Map<number, NodeJS.Timeout>();
 
-const getBaileysVersion = async () => {
-  if (baileysVersionCache) return baileysVersionCache;
-  const { fetchLatestBaileysVersion } = await loadBaileys();
-  baileysVersionCache = await fetchLatestBaileysVersion();
-  return baileysVersionCache;
+const clearReconnectTimer = (whatsappId: number): void => {
+  const timer = reconnectTimers.get(whatsappId);
+  if (timer) {
+    clearTimeout(timer);
+    reconnectTimers.delete(whatsappId);
+  }
+};
+
+const scheduleReconnect = (activeWhatsapp: Whatsapp, delayMs: number): void => {
+  const { id } = activeWhatsapp;
+  clearReconnectTimer(id);
+  if (activeWhatsapp.type === "instagram" || activeWhatsapp.provider === "gupshup") {
+    return;
+  }
+  const timer = setTimeout(() => {
+    reconnectTimers.delete(id);
+    if (!initializingSessions.get(id)) {
+      void StartWhatsAppSession(activeWhatsapp, activeWhatsapp.companyId).catch(err => {
+        logger.error({
+          msg: "wbot: erro ao reconectar sessão agendada",
+          whatsappId: id,
+          error: err
+        });
+      });
+    }
+  }, delayMs);
+  reconnectTimers.set(id, timer);
 };
 
 export const getWbot = (whatsappId: number): Session => {
@@ -64,19 +86,38 @@ export const removeWbot = async (
   isLogout = true
 ): Promise<void> => {
   try {
+    clearReconnectTimer(whatsappId);
+    initializingSessions.delete(whatsappId);
+    retriesQrCodeMap.delete(whatsappId);
+
     const sessionIndex = sessions.findIndex(s => s.id === whatsappId);
     if (sessionIndex !== -1) {
-      // Limpar flag de listeners registrados
-      if (sessions[sessionIndex]) {
-        (sessions[sessionIndex] as any).__listenersRegistered = false;
-      }
-      
-      if (isLogout) {
-        sessions[sessionIndex].logout();
-        sessions[sessionIndex].ws.close();
-      }
-
+      const session = sessions[sessionIndex];
       sessions.splice(sessionIndex, 1);
+
+      // Limpar flag e listeners para evitar eventos de sockets antigos
+      if (session) {
+        (session as any).__listenersRegistered = false;
+        try {
+          session.ev?.removeAllListeners("connection.update");
+          session.ev?.removeAllListeners("creds.update");
+        } catch {
+          // ignore
+        }
+
+        if (isLogout) {
+          try {
+            await session.logout();
+          } catch {
+            // ignore
+          }
+        }
+        try {
+          session.ws?.close();
+        } catch {
+          // ignore
+        }
+      }
     }
   } catch (err) {
     logger.error(err);
@@ -84,19 +125,22 @@ export const removeWbot = async (
 };
 
 export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
-  return new Promise(async (resolve, reject) => {
-    try {
-      (async () => {
+  return new Promise((resolve, reject) => {
+    (async () => {
         const io = getIO();
 
         const whatsappUpdate = await Whatsapp.findOne({
           where: { id: whatsapp.id }
         });
 
-        if (!whatsappUpdate) return;
+        if (!whatsappUpdate) {
+          reject(new AppError("ERR_WAPP_NOT_FOUND"));
+          return;
+        }
 
         const activeWhatsapp = whatsappUpdate;
         const { id, name, provider } = activeWhatsapp;
+        clearReconnectTimer(id);
 
         // Verificar se já existe uma sessão ativa
         const existingSession = sessions.find(s => s.id === id);
@@ -134,13 +178,14 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
           isJidBroadcast
         } = await loadBaileys();
 
-        const { version, isLatest } = await getBaileysVersion();
+        const { version, isLatest, source } = await resolveWaVersion();
         const isLegacy = provider === "stable" ? true : false;
 
-        logger.info(`using WA v${version.join(".")}, isLatest: ${isLatest}`);
+        logger.info(`using WA v${version.join(".")}, isLatest: ${isLatest}, source: ${source}`);
         logger.info(`isLegacy: ${isLegacy}`);
         logger.info(`Starting session ${name}`);
         let retriesQrCode = 0;
+        let hasOpenedOrEmittedQr = false;
 
         let wsocket: Session = null;
         // const store = makeInMemoryStore({
@@ -243,13 +288,8 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
                       error: timeoutStatusError
                     });
                   }
-                  removeWbot(id, false);
-                  // Aguardar antes de reconectar
-                  setTimeout(() => {
-                    if (!initializingSessions.get(id) && activeWhatsapp.type !== "instagram" && activeWhatsapp.provider !== "gupshup") {
-                      StartWhatsAppSession(activeWhatsapp, activeWhatsapp.companyId);
-                    }
-                  }, 5000);
+                  await removeWbot(id, false);
+                  scheduleReconnect(activeWhatsapp, 5000);
                   return;
                 }
               }
@@ -259,14 +299,35 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
 
             if (connection === "close") {
               connectionStartTime = null; // Reset ao fechar
-              // Limpar flag de inicialização
+              // Limpar flag de inicialização e listeners do socket encerrado
               initializingSessions.delete(id);
+              try {
+                wsocket?.ev?.removeAllListeners("connection.update");
+                wsocket?.ev?.removeAllListeners("creds.update");
+              } catch {
+                // ignore
+              }
 
               const disconnectError = lastDisconnect?.error as Boom | undefined;
               const disconnectStatusCode = disconnectError?.output?.statusCode;
               const disconnectErrorMessage =
                 disconnectError?.message ??
                 (disconnectError?.data ? JSON.stringify(disconnectError.data) : "unknown");
+
+              // Se o WhatsApp rejeitou a revisão do cliente (405) ou fechou antes
+              // mesmo de emitir QR/abrir, invalida o cache da versão para buscar
+              // a revisão ativa do WhatsApp Web na próxima tentativa.
+              if (disconnectStatusCode === 405 || !hasOpenedOrEmittedQr) {
+                invalidateWaVersionCache();
+                logger.warn({
+                  msg: "wbot: cache de versão do WhatsApp Web invalidado após fechamento antes de abrir/QR.",
+                  whatsappId: id,
+                  whatsappName: name,
+                  disconnectCode: disconnectStatusCode ?? "unknown",
+                  disconnectErrorMessage,
+                  usedVersion: version.join(".")
+                });
+              }
 
               // Incrementar contador de reconexões para backoff exponencial
               const currentAttempts = reconnectAttemptsMap.get(id) ?? 0;
@@ -299,7 +360,7 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
                     error: cleanupError
                   });
                 }
-                removeWbot(id, false);
+                await removeWbot(id, false);
               } else if (disconnectStatusCode !== DisconnectReason.loggedOut) {
                 // Desconexão por rede/timeout/erro transitório — avisar UI e reconectar com backoff
                 const nextAttempt = currentAttempts + 1;
@@ -312,6 +373,8 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
                   whatsappName: name,
                   companyId: activeWhatsapp.companyId,
                   disconnectCode: disconnectStatusCode ?? "unknown",
+                  disconnectErrorMessage,
+                  disconnectErrorData: disconnectError?.data ?? null,
                   reconnectAttempt: nextAttempt,
                   delayMs: delay
                 });
@@ -331,16 +394,8 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
                     error: timeoutStatusError
                   });
                 }
-                removeWbot(id, false);
-                // Não reconectar se for Instagram ou Gupshup (não usam Baileys)
-                setTimeout(
-                  () => {
-                    if (!initializingSessions.get(id) && activeWhatsapp.type !== "instagram" && activeWhatsapp.provider !== "gupshup") {
-                      StartWhatsAppSession(activeWhatsapp, activeWhatsapp.companyId);
-                    }
-                  },
-                  delay
-                );
+                await removeWbot(id, false);
+                scheduleReconnect(activeWhatsapp, delay);
               } else {
                 // loggedOut (401) — deslogado pelo WhatsApp, limpar sessão e aguardar novo QR
                 reconnectAttemptsMap.delete(id);
@@ -365,21 +420,15 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
                     error: cleanupError
                   });
                 }
-                removeWbot(id, false);
-                // Aguardar antes de reconectar para exibir QR de nova autenticação
-                // Não reconectar se for Instagram ou Gupshup (não usam Baileys)
-                setTimeout(
-                  () => {
-                    if (!initializingSessions.get(id) && activeWhatsapp.type !== "instagram" && activeWhatsapp.provider !== "gupshup") {
-                      StartWhatsAppSession(activeWhatsapp, activeWhatsapp.companyId);
-                    }
-                  },
-                  2000
-                );
+                await removeWbot(id, false);
+                scheduleReconnect(activeWhatsapp, 2000);
               }
             }
 
             if (connection === "open") {
+              hasOpenedOrEmittedQr = true;
+              clearReconnectTimer(id);
+              retriesQrCodeMap.delete(id);
               // Reconectou com sucesso — zerar contador de tentativas
               reconnectAttemptsMap.delete(id);
               await activeWhatsapp.update({
@@ -408,6 +457,7 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
             }
 
             if (qr !== undefined) {
+              hasOpenedOrEmittedQr = true;
               if (retriesQrCodeMap.get(id) && retriesQrCodeMap.get(id) >= 3) {
                 await whatsappUpdate.update({
                   status: "DISCONNECTED",
@@ -422,10 +472,8 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
                     session: whatsappUpdate
                   }
                 );
-                wsocket.ev.removeAllListeners("connection.update");
-                wsocket.ws.close();
+                await removeWbot(id, false);
                 wsocket = null;
-                retriesQrCodeMap.delete(id);
               } else {
                 logger.info(`Session QRCode Generate ${name}`);
                 retriesQrCodeMap.set(id, (retriesQrCode += 1));
@@ -455,15 +503,18 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
         wsocket.ev.on("creds.update", saveState);
 
         //store.bind(wsocket.ev);
-      })();
-    } catch (error) {
-      // Limpar flag de inicialização em caso de erro
-      if (whatsapp?.id) {
-        initializingSessions.delete(whatsapp.id);
-      }
-      Sentry.captureException(error);
-      console.log(error);
-      reject(error);
-    }
+      })().catch(error => {
+        // Limpar flag de inicialização em caso de erro
+        if (whatsapp?.id) {
+          initializingSessions.delete(whatsapp.id);
+        }
+        Sentry.captureException(error);
+        logger.error({
+          msg: "initWASocket: erro ao inicializar sessão WhatsApp",
+          whatsappId: whatsapp?.id,
+          error
+        });
+        reject(error);
+      });
   });
 };

@@ -133,7 +133,9 @@ export const store = async (req: Request, res: Response): Promise<Response> => {
 
   // Não iniciar sessão Baileys se provider for Gupshup ou Instagram
   if (whatsapp.provider !== "gupshup" && whatsapp.type !== "instagram") {
-    StartWhatsAppSession(whatsapp, companyId);
+    void StartWhatsAppSession(whatsapp, companyId).catch(err => {
+      console.error("WhatsAppController.store: erro ao iniciar sessão", err);
+    });
   }
 
   const io = getIO();

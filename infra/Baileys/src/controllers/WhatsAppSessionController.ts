@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
-import { getWbot } from "../libs/wbot";
+import { getWbot, removeWbot } from "../libs/wbot";
+import { invalidateWaVersionCache } from "../libs/waVersion";
 import { getIO } from "../libs/socket";
 import ShowWhatsAppService from "../services/WhatsappService/ShowWhatsAppService";
 import { StartWhatsAppSession } from "../services/WbotServices/StartWhatsAppSession";
@@ -12,10 +13,25 @@ const store = async (req: Request, res: Response): Promise<Response> => {
   const { companyId } = req.user;
 
   const whatsapp = await ShowWhatsAppService(whatsappId, companyId);
-  
+
   // Não iniciar sessão Baileys para Instagram ou Gupshup
   if (whatsapp.type !== "instagram" && whatsapp.provider !== "gupshup") {
-    await StartWhatsAppSession(whatsapp, companyId);
+    const currentStatus = (whatsapp.status || "").toUpperCase();
+    if (currentStatus === "TIMEOUT") {
+      invalidateWaVersionCache();
+    }
+    if (currentStatus !== "CONNECTED" && currentStatus !== "QRCODE") {
+      await removeWbot(whatsapp.id, false);
+    }
+    // Não aguardar o resolve de initWASocket (que só ocorre após ler o QR),
+    // evitando timeout HTTP (504) enquanto aguarda o pareamento.
+    void StartWhatsAppSession(whatsapp, companyId).catch(err => {
+      logger.error({
+        msg: "WhatsAppSessionController.store: erro ao iniciar sessão",
+        whatsappId: whatsapp.id,
+        error: err
+      });
+    });
   } else {
     return res.status(400).json({ 
       message: "Esta conexão não requer inicialização de sessão (Instagram/Gupshup)." 
@@ -34,10 +50,19 @@ const update = async (req: Request, res: Response): Promise<Response> => {
     companyId,
     whatsappData: { session: "" }
   });
+  await whatsapp.update({ qrcode: "" });
 
   // Não iniciar sessão Baileys para Instagram ou Gupshup
   if (whatsapp.type !== "instagram" && whatsapp.provider !== "gupshup") {
-    await StartWhatsAppSession(whatsapp, companyId);
+    invalidateWaVersionCache();
+    await removeWbot(whatsapp.id, false);
+    void StartWhatsAppSession(whatsapp, companyId).catch(err => {
+      logger.error({
+        msg: "WhatsAppSessionController.update: erro ao reiniciar sessão",
+        whatsappId: whatsapp.id,
+        error: err
+      });
+    });
   } else {
     return res.status(400).json({ 
       message: "Esta conexão não requer reinicialização de sessão (Instagram/Gupshup)." 
@@ -65,7 +90,8 @@ const remove = async (req: Request, res: Response): Promise<Response> => {
     });
   }
 
-  await whatsapp.update({ status: "DISCONNECTED", session: "" });
+  await removeWbot(whatsapp.id, false);
+  await whatsapp.update({ status: "DISCONNECTED", session: "", qrcode: "" });
   await CloseTicketsByWhatsAppIdService(whatsapp.id);
 
   const io = getIO();
