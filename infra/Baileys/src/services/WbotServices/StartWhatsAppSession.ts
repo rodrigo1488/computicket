@@ -1,4 +1,4 @@
-import { initWASocket } from "../../libs/wbot";
+import { initWASocket, scheduleReconnect } from "../../libs/wbot";
 import { loadBaileys } from "../../libs/baileysModule";
 import Whatsapp from "../../models/Whatsapp";
 import { wbotMessageListener } from "./wbotMessageListener";
@@ -70,14 +70,38 @@ export const StartWhatsAppSession = async (
     }
   );
 
+  const attachListeners = (socket: any) => {
+    if (!socket || socket.__listenersRegistered === true) {
+      return;
+    }
+    wbotMessageListener(socket, companyId);
+    wbotMonitor(socket, whatsapp, companyId);
+    socket.__listenersRegistered = true;
+  };
+
   try {
-    const wbot = await initWASocket(whatsapp);
-    wbotMessageListener(wbot, companyId);
-    wbotMonitor(wbot, whatsapp, companyId);
-    // Marcar que listeners foram registrados
-    (wbot as any).__listenersRegistered = true;
+    const wbot = await initWASocket(whatsapp, attachListeners);
+    attachListeners(wbot);
   } catch (err) {
     Sentry.captureException(err);
-    logger.error(err);
+    logger.error({
+      msg: `StartWhatsAppSession: falha ao iniciar sessão ${whatsapp.name}; reagendando reconexão.`,
+      whatsappId: whatsapp.id,
+      companyId,
+      error: err
+    });
+    try {
+      await whatsapp.update({ status: "TIMEOUT" });
+      io.to(`company-${whatsapp.companyId}-mainchannel`).emit(
+        `company-${whatsapp.companyId}-whatsappSession`,
+        {
+          action: "update",
+          session: whatsapp
+        }
+      );
+    } catch {
+      // ignore
+    }
+    scheduleReconnect(whatsapp, 15000);
   }
 };

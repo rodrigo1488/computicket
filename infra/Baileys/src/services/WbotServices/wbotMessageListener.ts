@@ -854,20 +854,33 @@ const getContactMessage = async (msg: proto.IWebMessageInfo, wbot: Session) => {
   return result;
 };
 
+const DOWNLOAD_MEDIA_TIMEOUT_MS = 30000;
+
 const downloadMedia = async (msg: proto.IWebMessageInfo) => {
   let buffer;
+  let timer: NodeJS.Timeout | null = null;
   try {
     // Garantir que msg tem key antes de passar para downloadMediaMessage
     if (!msg.key) {
       throw new Error("Message key is missing");
     }
-    buffer = await downloadMediaMessage(msg as WAMessage, "buffer", {});
+    buffer = await Promise.race([
+      downloadMediaMessage(msg as WAMessage, "buffer", {}),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`downloadMediaMessage timeout (${DOWNLOAD_MEDIA_TIMEOUT_MS}ms)`)),
+          DOWNLOAD_MEDIA_TIMEOUT_MS
+        );
+      })
+    ]);
     if (!buffer || (Buffer.isBuffer(buffer) && buffer.length === 0)) {
       throw new Error("Empty media buffer");
     }
   } catch (err) {
     console.error("Erro ao baixar mídia:", err);
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   let filename = msg.message?.documentMessage?.fileName || "";
@@ -3870,8 +3883,19 @@ const handleMessage = async (
 
     // Em grupos, criar contato separado para o GRUPO (usado para vincular ticket)
     if (isGroup) {
-      // Usar chatId (remoteJid) para obter metadados do grupo
-      const grupoMeta = await wbot.groupMetadata(chatId);
+      // Usar chatId (remoteJid) para obter metadados do grupo (com timeout para não travar fila)
+      let groupMetaTimer: NodeJS.Timeout | null = null;
+      const grupoMeta = await Promise.race([
+        wbot.groupMetadata(chatId),
+        new Promise<never>((_, reject) => {
+          groupMetaTimer = setTimeout(
+            () => reject(new Error("groupMetadata timeout (15000ms)")),
+            15000
+          );
+        })
+      ]).finally(() => {
+        if (groupMetaTimer) clearTimeout(groupMetaTimer);
+      });
       const msgGroupContact = {
         id: grupoMeta.id,
         name: grupoMeta.subject,
@@ -5044,10 +5068,13 @@ const wbotMessageListener = async (
 
       logger.debug(`Processando ${messages.length} mensagem(ns) (empresa: ${companyId})`);
 
-      for (const message of messages) {
-        try {
+      // Processa chats distintos em paralelo (limitado pelo semáforo global), mantendo
+      // ordem estrita por chat via runWithChatMutex no nível externo para evitar que
+      // rajadas de um único cliente consumam todos os slots globais (lock inversion).
+      await Promise.allSettled(
+        messages.map(message => {
           const messageId = message.key.id != null ? String(message.key.id) : "";
-          
+
           if (!messageId) {
             logger.warn({
               msg: "wbotMessageListener: Mensagem sem ID ignorada",
@@ -5055,67 +5082,68 @@ const wbotMessageListener = async (
               fromMe: message.key.fromMe,
               companyId
             });
-            continue;
+            return Promise.resolve();
           }
 
-          // Verificação de duplicatas melhorada: usar findOne ao invés de count
-          // para evitar race conditions e ter mais informações
-          const existingMessage = await Message.findOne({
-            where: { id: messageId, companyId },
-            attributes: ["id", "createdAt"]
-          });
-
-          if (!existingMessage) {
-            logger.debug({
-              msg: "wbotMessageListener: Processando nova mensagem",
-              messageId,
-              companyId,
-              remoteJid: message.key.remoteJid
-            });
-            
-            const chatKey = buildChatMutexKey(
-              companyId,
-              message.key.remoteJid
-            );
-            await runWithMessageProcessConcurrency(async () => {
-              await runWithChatMutex(chatKey, async () => {
-                await handleMessage(message, wbot, companyId);
-                await verifyCampaignMessageAndCloseTicket(message, companyId);
-              });
-            });
-          } else {
-            logger.debug({
-              msg: "wbotMessageListener: Mensagem duplicada ignorada",
-              messageId,
-              companyId,
-              existingCreatedAt: existingMessage.createdAt
-            });
-          }
-        } catch (error) {
-          logger.error({
-            msg: "wbotMessageListener: Erro crítico ao processar mensagem",
-            messageId: message.key.id,
-            remoteJid: message.key.remoteJid,
-            fromMe: message.key.fromMe,
+          const chatKey = buildChatMutexKey(
             companyId,
-            error: error?.message || error,
-            stack: error?.stack
-          });
-          Sentry.captureException(error, {
-            tags: {
-              service: "wbotMessageListener",
-              messageId: message.key.id,
-              companyId
-            },
-            extra: {
-              remoteJid: message.key.remoteJid,
-              fromMe: message.key.fromMe
+            message.key.remoteJid
+          );
+
+          return runWithChatMutex(chatKey, async () => {
+            try {
+              // Verificação de duplicatas serializada por chat para evitar race conditions
+              const existingMessage = await Message.findOne({
+                where: { id: messageId, companyId },
+                attributes: ["id", "createdAt"]
+              });
+
+              if (!existingMessage) {
+                logger.debug({
+                  msg: "wbotMessageListener: Processando nova mensagem",
+                  messageId,
+                  companyId,
+                  remoteJid: message.key.remoteJid
+                });
+
+                await runWithMessageProcessConcurrency(async () => {
+                  await handleMessage(message, wbot, companyId);
+                  await verifyCampaignMessageAndCloseTicket(message, companyId);
+                });
+              } else {
+                logger.debug({
+                  msg: "wbotMessageListener: Mensagem duplicada ignorada",
+                  messageId,
+                  companyId,
+                  existingCreatedAt: existingMessage.createdAt
+                });
+              }
+            } catch (error) {
+              logger.error({
+                msg: "wbotMessageListener: Erro crítico ao processar mensagem",
+                messageId: message.key.id,
+                remoteJid: message.key.remoteJid,
+                fromMe: message.key.fromMe,
+                companyId,
+                error: error?.message || error,
+                stack: error?.stack
+              });
+              Sentry.captureException(error, {
+                tags: {
+                  service: "wbotMessageListener",
+                  messageId: message.key.id,
+                  companyId
+                },
+                extra: {
+                  remoteJid: message.key.remoteJid,
+                  fromMe: message.key.fromMe
+                }
+              });
+              // NÃO re-lançar o erro aqui — continuar processando outras mensagens do batch
             }
           });
-          // NÃO re-lançar o erro aqui — continuar processando outras mensagens do batch
-          // O erro já foi logado e enviado ao Sentry para investigação
-        }
-      }
+        })
+      );
     });
 
     // Debounce ACK updates para evitar centenas de DB/socket por segundo

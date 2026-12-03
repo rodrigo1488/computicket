@@ -31,7 +31,14 @@ const authState = async (
   let creds: AuthenticationCreds;
   let keys: any = {};
 
+  let keysSaveTimer: NodeJS.Timeout | null = null;
+  const KEYS_SAVE_DEBOUNCE_MS = 1500;
+
   const saveState = async () => {
+    if (keysSaveTimer) {
+      clearTimeout(keysSaveTimer);
+      keysSaveTimer = null;
+    }
     try {
       // Validação de integridade antes de persistir:
       // Garante que as credenciais essenciais do protocolo Noise/Signal estão presentes.
@@ -68,6 +75,16 @@ const authState = async (
         error
       });
     }
+  };
+
+  const scheduleKeysSave = () => {
+    if (keysSaveTimer) {
+      return;
+    }
+    keysSaveTimer = setTimeout(() => {
+      keysSaveTimer = null;
+      void saveState();
+    }, KEYS_SAVE_DEBOUNCE_MS);
   };
 
   // const getSessionDatabase = await whatsappById(whatsapp.id);
@@ -125,9 +142,9 @@ const authState = async (
             keys[key] = keys[key] || {};
             Object.assign(keys[key], data[i]);
           }
-          // Salvar estado de forma assíncrona para não bloquear
-          // O BufferJSON.replacer garante serialização correta
-          setImmediate(() => saveState());
+          // Coalesce atualizações de Signal keys para evitar tempestade de JSON.stringify + UPDATE
+          // no Postgres em horários de pico (creds.update continua salvando imediatamente).
+          scheduleKeysSave();
         }
       }
     },

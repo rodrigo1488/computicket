@@ -36,23 +36,70 @@ const wbotMonitor = async (
     // Isso ajuda a detectar conexões "zumbis" antes que o WhatsApp as feche com 428
     let lastHealthCheck = Date.now();
     let consecutiveHealthCheckFailures = 0;
+    let isConnected = Boolean((wbot as any)?.user?.id);
     const HEALTH_CHECK_INTERVAL_MS = 1000 * 60 * 2; // A cada 2 minutos
-    const MAX_CONSECUTIVE_FAILURES = 2; // Se falhar 2x consecutivas, considerar conexão morta
+    const PING_TIMEOUT_MS = 15000; // 15s para resposta do ping IQ do WhatsApp
+    const MAX_CONSECUTIVE_FAILURES = 2; // Se falhar 2x consecutivas (~4 min), considerar conexão morta
+
+    const pingWhatsApp = async (): Promise<boolean> => {
+      const ws = wbot.ws as any;
+      const wsSocket = ws?.socket;
+      const readyState = wsSocket?.readyState;
+      const isWebSocketOpen =
+        ws?.isOpen === true || readyState === 1 || readyState === "OPEN";
+      if (!isWebSocketOpen) {
+        return false;
+      }
+      // Ping ativo de aplicação (IQ w:p) para detectar sockets TCP "zumbis" (half-open)
+      // onde readyState continua OPEN mas o WhatsApp parou de entregar frames.
+      if (typeof (wbot as any).query === "function") {
+        let timer: NodeJS.Timeout | null = null;
+        try {
+          await Promise.race([
+            (wbot as any).query({
+              tag: "iq",
+              attrs: {
+                to: "@s.whatsapp.net",
+                type: "get",
+                xmlns: "w:p"
+              },
+              content: [{ tag: "ping", attrs: {} }]
+            }),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("WhatsApp ping timeout")), PING_TIMEOUT_MS);
+            })
+          ]);
+          return true;
+        } catch (pingErr: any) {
+          logger.warn({
+            msg: "wbotMonitor: Ping IQ ao WhatsApp falhou/expirou",
+            whatsappId: whatsapp.id,
+            whatsappName: whatsapp.name,
+            companyId,
+            error: pingErr?.message || pingErr
+          });
+          return false;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+      return true;
+    };
 
     const healthCheckInterval = setInterval(async () => {
       try {
-        // Verificar se o WebSocket está realmente aberto
-        // wbot.ws é um WebSocketClient do Baileys, verificar através do socket interno
-        // Usar type assertion para acessar propriedades internas de forma segura
-        const wsSocket = (wbot.ws as any)?.socket;
-        const readyState = wsSocket?.readyState;
-        // readyState pode ser número (1 = OPEN) ou string ("OPEN")
-        const isWebSocketOpen = readyState === 1 || readyState === "OPEN";
-        
-        if (!isWebSocketOpen && wbot.ws) {
+        // Não interferir enquanto a sessão ainda está aguardando QR / handshake inicial
+        if (!isConnected) {
+          return;
+        }
+        const isAlive = await pingWhatsApp();
+
+        if (!isAlive && wbot.ws) {
           consecutiveHealthCheckFailures++;
+          const wsSocket = (wbot.ws as any)?.socket;
+          const readyState = wsSocket?.readyState;
           logger.warn({
-            msg: "wbotMonitor: Health check falhou - WebSocket não está aberto",
+            msg: "wbotMonitor: Health check falhou - conexão indisponível ou sem resposta ao ping",
             whatsappId: whatsapp.id,
             whatsappName: whatsapp.name,
             companyId,
@@ -133,10 +180,19 @@ const wbotMonitor = async (
       }
     }, HEALTH_CHECK_INTERVAL_MS);
 
-    // Limpar interval quando a conexão fechar
+    const cleanupMonitor = () => {
+      clearInterval(healthCheckInterval);
+    };
+    (wbot as any).__cleanupMonitor = cleanupMonitor;
+
+    // Acompanhar abertura e limpar interval quando a conexão fechar
     wbot.ev.on("connection.update", ({ connection }) => {
-      if (connection === "close") {
-        clearInterval(healthCheckInterval);
+      if (connection === "open") {
+        isConnected = true;
+        consecutiveHealthCheckFailures = 0;
+      } else if (connection === "close") {
+        isConnected = false;
+        cleanupMonitor();
       }
     });
 

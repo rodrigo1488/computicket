@@ -51,7 +51,7 @@ const clearReconnectTimer = (whatsappId: number): void => {
   }
 };
 
-const scheduleReconnect = (activeWhatsapp: Whatsapp, delayMs: number): void => {
+export const scheduleReconnect = (activeWhatsapp: Whatsapp, delayMs: number): void => {
   const { id } = activeWhatsapp;
   clearReconnectTimer(id);
   if (activeWhatsapp.type === "instagram" || activeWhatsapp.provider === "gupshup") {
@@ -95,12 +95,20 @@ export const removeWbot = async (
       const session = sessions[sessionIndex];
       sessions.splice(sessionIndex, 1);
 
-      // Limpar flag e listeners para evitar eventos de sockets antigos
+      // Limpar flag, monitor e listeners para evitar eventos de sockets antigos
       if (session) {
         (session as any).__listenersRegistered = false;
         try {
+          (session as any).__cleanupMonitor?.();
+        } catch {
+          // ignore
+        }
+        try {
           session.ev?.removeAllListeners("connection.update");
           session.ev?.removeAllListeners("creds.update");
+          session.ev?.removeAllListeners("messages.upsert");
+          session.ev?.removeAllListeners("messages.update");
+          session.ev?.removeAllListeners("lid-mapping.update");
         } catch {
           // ignore
         }
@@ -124,7 +132,10 @@ export const removeWbot = async (
   }
 };
 
-export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
+export const initWASocket = async (
+  whatsapp: Whatsapp,
+  onSocketCreated?: (wbot: Session) => void
+): Promise<Session> => {
   return new Promise((resolve, reject) => {
     (async () => {
         const io = getIO();
@@ -206,12 +217,19 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
             keys: makeCacheableSignalKeyStore(state.keys, logger),
           },
           version,
-          // defaultQueryTimeoutMs: 60000,
+          connectTimeoutMs: 30000,
+          defaultQueryTimeoutMs: 60000,
           retryRequestDelayMs: 250, // espera entre tentativas de reenvio de mensagens falhas
           keepAliveIntervalMs: 1000 * 30, // 30s — heartbeat mais frequente para evitar desconexões
           msgRetryCounterCache,
           shouldIgnoreJid: jid => isJidBroadcast(jid),
         });
+        wsocket.id = activeWhatsapp.id;
+        // Registra listeners ANTES do evento connection="open" para não perder
+        // mensagens offline entregues imediatamente na abertura do socket.
+        if (onSocketCreated) {
+          onSocketCreated(wsocket);
+        }
 
         // wsocket = makeWASocket({
         //   version,

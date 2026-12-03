@@ -3,7 +3,7 @@ import { createSemaphore, parseEnvInt } from "./runWithSemaphore";
 
 const concurrency = parseEnvInt(
   process.env.WHATSAPP_MESSAGE_CONCURRENCY,
-  5,
+  15,
   1,
   32
 );
