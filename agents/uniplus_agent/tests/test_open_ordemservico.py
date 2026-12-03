@@ -71,7 +71,7 @@ class OpenOrdemservicoTest(unittest.TestCase):
 				"senha": "123",
 			})
 
-	def test_finalize_with_products_skips_geroufinanceiro_and_creates_dav(self):
+	def test_finalize_with_service_and_products_sets_geroufinanceiro_and_creates_dav(self):
 		cursor = MagicMock()
 		conn = MagicMock()
 		conn.cursor.return_value.__enter__.return_value = cursor
@@ -98,7 +98,36 @@ class OpenOrdemservicoTest(unittest.TestCase):
 		update_params = cursor.execute.call_args.args[1]
 		self.assertEqual(update_params[1], 120.0)
 		self.assertEqual(update_params[2], 5)
-		self.assertEqual(update_params[4], 0)    # geroufinanceiro = 0 pois possui produtos (apenas DAV)
+		self.assertEqual(update_params[4], 1)    # geroufinanceiro = 1 pois há valor de serviço
+
+	def test_finalize_mensalista_with_products_only_skips_geroufinanceiro_and_creates_dav(self):
+		cursor = MagicMock()
+		conn = MagicMock()
+		conn.cursor.return_value.__enter__.return_value = cursor
+
+		with (
+			patch("unico_handler._connect", return_value=conn),
+			patch("unico_handler._create_dav", return_value={"dav_id": 502, "dav_codigo": 3002}) as create_dav_mock,
+		):
+			result = _finalize_ordemservico({
+				"codigo": "9502",
+				"servico_executado": "Instalação de SSD",
+				"valor": 0,
+				"status": 3,
+				"client_id": 25,
+				"create_dav": True,
+				"product_details": [{"id": 77, "nome": "SSD 480GB", "preco": 250.0, "quantidade": 2.0}],
+				"nomeresponsavelretirada": "Técnico Teste",
+			})
+
+		self.assertTrue(result["ok"])
+		self.assertEqual(result["dav_id"], 502)
+		self.assertEqual(result["dav_codigo"], 3002)
+		create_dav_mock.assert_called_once()
+		update_params = cursor.execute.call_args.args[1]
+		self.assertEqual(update_params[1], 0.0)
+		self.assertEqual(update_params[2], 3)
+		self.assertEqual(update_params[4], 0)    # geroufinanceiro = 0 pois valor do serviço é zero (apenas DAV)
 
 
 if __name__ == "__main__":

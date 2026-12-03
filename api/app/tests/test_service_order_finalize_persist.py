@@ -469,7 +469,7 @@ class ServiceOrderFinalizePersistTest(unittest.TestCase):
 		self.assertIsNone(saved.ps_file)
 		self.assertEqual(saved.delivery_file, "pedido-recibo-9501.pdf")
 
-	def test_regular_client_with_products_and_service_skips_contas_a_receber(self):
+	def test_regular_client_with_products_and_service_creates_dav_and_service_receivable(self):
 		os_row = (
 			9503,
 			30,
@@ -511,11 +511,17 @@ class ServiceOrderFinalizePersistTest(unittest.TestCase):
 			patch("app.blueprints.service_orders.validate_products", return_value=(products_validated, None)),
 			patch("app.blueprints.service_orders.create_dav", return_value=(502, 3002)) as create_dav_mock,
 			patch("app.models.SystemConfig.get", return_value="false"),
-			patch("app.blueprints.service_orders.insert_ps_with_transaction_control") as insert_fin_mock,
+			patch(
+				"app.blueprints.service_orders.insert_ps_with_transaction_control",
+				return_value=(True, ("PS/OS-9503", "9503")),
+			) as insert_fin_mock,
+			patch(
+				"app.blueprints.service_orders.generateCombinedPSAndDeliveryReceipt",
+				return_value=(True, "ps-recibo-9503.pdf"),
+			) as combined_ps_pdf_mock,
 			patch(
 				"app.blueprints.service_orders.generateCombinedBillingOrderAndDeliveryReceipt",
-				return_value=(True, "pedido-recibo-9503.pdf"),
-			) as combined_pdf_mock,
+			) as combined_billing_pdf_mock,
 			patch("flask_login.utils._get_user", return_value=self.user),
 		):
 			from app.blueprints.service_orders import process_finalization
@@ -525,13 +531,43 @@ class ServiceOrderFinalizePersistTest(unittest.TestCase):
 		self.assertEqual(response.status_code, 200)
 		payload = response.get_json()
 		create_dav_mock.assert_called_once()
-		insert_fin_mock.assert_not_called()
-		combined_pdf_mock.assert_called_once()
-		self.assertEqual(combined_pdf_mock.call_args.kwargs["service_value"], 120.0)
-		self.assertFalse(combined_pdf_mock.call_args.kwargs["no_charge"])
-		self.assertFalse(payload["ps_generated"])
-		self.assertIsNone(payload["ps_number"])
-		self.assertEqual(payload["delivery_file"], "pedido-recibo-9503.pdf")
+		insert_fin_mock.assert_called_once()
+		# Contas a Receber recebe APENAS o valor do serviço (120.0), nunca o valor dos produtos (300.0)
+		self.assertEqual(insert_fin_mock.call_args.args[0], 30)
+		self.assertEqual(insert_fin_mock.call_args.args[2], 120.0)
+		self.assertEqual(insert_fin_mock.call_args.args[3], "9503")
+		combined_ps_pdf_mock.assert_called_once()
+		self.assertEqual(combined_ps_pdf_mock.call_args.kwargs["total"], 120.0)
+		self.assertEqual(combined_ps_pdf_mock.call_args.kwargs["products"], products_validated)
+		combined_billing_pdf_mock.assert_not_called()
+		self.assertTrue(payload["ps_generated"])
+		self.assertEqual(payload["ps_number"], "PS/OS-9503")
+		self.assertEqual(payload["ps_file"], "ps-recibo-9503.pdf")
+		self.assertEqual(payload["delivery_file"], "ps-recibo-9503.pdf")
+		self.assertEqual(payload["dav_id"], 502)
+		self.assertEqual(payload["dav_codigo"], 3002)
+		self.assertEqual(payload["products_value"], 300.0)
+
+		# Confere geroufinanceiro=1 no UPDATE ordemservico (pelo valor do serviço)
+		update_params = [
+			c.args[1]
+			for c in cursor.execute.call_args_list
+			if len(c.args) >= 2 and "UPDATE ordemservico" in str(c.args[0])
+		]
+		self.assertEqual(len(update_params), 1)
+		self.assertEqual(update_params[0][2], 5)  # status 5 (com cobrança)
+		self.assertEqual(update_params[0][4], 1)  # geroufinanceiro = 1
+
+		saved = ServiceOrder.query.filter_by(codigo="9503").first()
+		self.assertIsNotNone(saved)
+		self.assertEqual(saved.value, 120.0)
+		self.assertEqual(saved.products_value, 300.0)
+		self.assertEqual(saved.dav_id, 502)
+		self.assertEqual(saved.dav_codigo, 3002)
+		self.assertEqual(saved.ps_number, "PS/OS-9503")
+		self.assertTrue(saved.ps_generated)
+		self.assertEqual(saved.ps_file, "ps-recibo-9503.pdf")
+		self.assertEqual(saved.delivery_file, "ps-recibo-9503.pdf")
 
 	def test_mensalista_without_products_generates_only_delivery_receipt(self):
 		os_row = (

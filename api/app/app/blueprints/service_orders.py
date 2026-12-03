@@ -847,8 +847,9 @@ def process_finalization():
 			sum(float(p.get("preco", 0)) * float(p.get("quantidade", 0)) for p in product_details),
 			2,
 		)
-		# Quando a OS contém produtos, vai APENAS para Pedido de Faturamento (DAV), sem lançar no Contas a Receber
-		gerou_financeiro = 1 if (valor > 0 and not no_charge and not has_products) else 0
+		# O valor do serviço (quando cobrável) sempre vai para o Contas a Receber (PS);
+		# os produtos vão exclusivamente para o Pedido de Faturamento (DAV), sem duplicar no Contas a Receber.
+		gerou_financeiro = 1 if (valor > 0 and not no_charge) else 0
 		
 		# Salvar estado do autocommit antes de começar as operações
 		# Rollback para garantir que não há transação aberta das consultas anteriores
@@ -976,9 +977,12 @@ def process_finalization():
 		has_contract = bool(client_data.get("extra9")) if client_data.get("extra9") else False
 		
 		# Regras de geração de documento financeiro e PDF na finalização da OS:
-		# - Se houver produtos (has_products): gera APENAS Pedido de Faturamento (DAV, já criado acima)
-		#   + PDF agrupado (Pedido de Faturamento + Recibo de Entrega), SEM lançar título em `financeiro` (Contas a Receber).
-		# - Se NÃO houver produtos e valor > 0 (e não mensalista): gera PS no Contas a Receber + PDF (PS + Recibo).
+		# - Se valor > 0 (e não mensalista/isento): lança o valor do serviço no Contas a Receber (PS)
+		#   + PDF combinado (PS + Recibo de Entrega). Se houver produtos, eles já foram enviados
+		#   exclusivamente ao Pedido de Faturamento (DAV), sem duplicar produtos no Contas a Receber.
+		# - Se não houver cobrança de serviço (valor == 0 ou mensalista) e houver produtos:
+		#   gera apenas Pedido de Faturamento (DAV, já criado acima) + PDF agrupado (Pedido + Recibo),
+		#   sem lançar título em `financeiro` (Contas a Receber).
 		# - Caso contrário: gera apenas o Recibo de Entrega.
 		ps_generated = False
 		ps_file = None
@@ -989,59 +993,9 @@ def process_finalization():
 		ps_warning = None
 		client_name = (client_data.get("nome") or "").strip() or "Cliente não informado"
 		
-		if has_products:
+		if valor > 0 and not no_charge:
 			try:
-				print(f"📦 Gerando PDF agrupado (Pedido de Faturamento #{dav_codigo} + Recibo) sem Contas a Receber - OS {codigo}")
-				ok_combined, res_combined = generateCombinedBillingOrderAndDeliveryReceipt(
-					ps_number=None,
-					os_number=codigo,
-					client_name=client_name,
-					client_social=client_name,
-					client_social_revenue=client_data.get("cnpjcpf") or "",
-					address_street=client_data.get("endereco", ""),
-					address_number=client_data.get("numeroendereco", ""),
-					phone=client_data.get("celular", ""),
-					responsible_name=current_user.name,
-					equipment=equipamento or "Equipamento",
-					service_executed=servico_executado,
-					delivery_date=datetime.now().strftime('%d/%m/%Y'),
-					products=product_details,
-					dav_codigo=dav_codigo,
-					contract_name=client_data.get("extra9") or "",
-					solicitado_por=client_name,
-					service_value=0.0 if no_charge else valor,
-					no_charge=no_charge,
-				)
-				if ok_combined:
-					billing_order_generated = True
-					delivery_success = True
-					delivery_result = res_combined
-					print(f"✅ Pedido de faturamento + Recibo agrupados gerados com sucesso: {res_combined}")
-				else:
-					ps_warning = f"Pedido de faturamento criado no Unico, mas PDF não gerado: {res_combined}"
-					print(f"❌ {ps_warning}")
-			except Exception as e:
-				print(f"❌ Erro ao gerar PDF do pedido de faturamento: {e}")
-				import traceback
-				traceback.print_exc()
-				ps_warning = f"Erro ao gerar PDF do pedido de faturamento: {e}"
-
-			if not delivery_success:
-				try:
-					delivery_success, delivery_result = generateDeliveryReceipt(
-						os_number=codigo,
-						client_name=client_name,
-						equipment=equipamento or "Equipamento",
-						delivery_date=datetime.now().strftime('%d/%m/%Y'),
-						responsible_name=current_user.name,
-						service_executed=servico_executado,
-						products=product_details
-					)
-				except Exception as e:
-					print(f"❌ Erro ao gerar recibo de entrega (fallback): {e}")
-		elif valor > 0 and not no_charge:
-			try:
-				print(f"🔧 Iniciando geração de PS para OS {codigo} - Valor: {valor}, Cliente: {client_id}")
+				print(f"🔧 Iniciando geração de PS para OS {codigo} - Valor serviço: {valor}, Cliente: {client_id}")
 				
 				# Usar sempre o ID da entidade do cliente
 				# Não importa se tem CPF/CNPJ ou não
@@ -1126,6 +1080,85 @@ def process_finalization():
 				import traceback
 				traceback.print_exc()
 				ps_warning = ps_warning or f"Erro ao gerar PS: {e}"
+
+			if has_products and not delivery_success:
+				try:
+					ok_combined, res_combined = generateCombinedBillingOrderAndDeliveryReceipt(
+						ps_number=ps_number,
+						os_number=codigo,
+						client_name=client_name,
+						client_social=client_name,
+						client_social_revenue=client_data.get("cnpjcpf") or "",
+						address_street=client_data.get("endereco", ""),
+						address_number=client_data.get("numeroendereco", ""),
+						phone=client_data.get("celular", ""),
+						responsible_name=current_user.name,
+						equipment=equipamento or "Equipamento",
+						service_executed=servico_executado,
+						delivery_date=datetime.now().strftime('%d/%m/%Y'),
+						products=product_details,
+						dav_codigo=dav_codigo,
+						contract_name=client_data.get("extra9") or "",
+						solicitado_por=client_name,
+						service_value=valor,
+						no_charge=False,
+					)
+					if ok_combined:
+						billing_order_generated = True
+						delivery_success = True
+						delivery_result = res_combined
+				except Exception as e:
+					print(f"❌ Erro ao gerar PDF do pedido de faturamento (fallback): {e}")
+		elif has_products:
+			try:
+				print(f"📦 Gerando PDF agrupado (Pedido de Faturamento #{dav_codigo} + Recibo) sem Contas a Receber - OS {codigo}")
+				ok_combined, res_combined = generateCombinedBillingOrderAndDeliveryReceipt(
+					ps_number=None,
+					os_number=codigo,
+					client_name=client_name,
+					client_social=client_name,
+					client_social_revenue=client_data.get("cnpjcpf") or "",
+					address_street=client_data.get("endereco", ""),
+					address_number=client_data.get("numeroendereco", ""),
+					phone=client_data.get("celular", ""),
+					responsible_name=current_user.name,
+					equipment=equipamento or "Equipamento",
+					service_executed=servico_executado,
+					delivery_date=datetime.now().strftime('%d/%m/%Y'),
+					products=product_details,
+					dav_codigo=dav_codigo,
+					contract_name=client_data.get("extra9") or "",
+					solicitado_por=client_name,
+					service_value=0.0,
+					no_charge=no_charge,
+				)
+				if ok_combined:
+					billing_order_generated = True
+					delivery_success = True
+					delivery_result = res_combined
+					print(f"✅ Pedido de faturamento + Recibo agrupados gerados com sucesso: {res_combined}")
+				else:
+					ps_warning = f"Pedido de faturamento criado no Unico, mas PDF não gerado: {res_combined}"
+					print(f"❌ {ps_warning}")
+			except Exception as e:
+				print(f"❌ Erro ao gerar PDF do pedido de faturamento: {e}")
+				import traceback
+				traceback.print_exc()
+				ps_warning = f"Erro ao gerar PDF do pedido de faturamento: {e}"
+
+			if not delivery_success:
+				try:
+					delivery_success, delivery_result = generateDeliveryReceipt(
+						os_number=codigo,
+						client_name=client_name,
+						equipment=equipamento or "Equipamento",
+						delivery_date=datetime.now().strftime('%d/%m/%Y'),
+						responsible_name=current_user.name,
+						service_executed=servico_executado,
+						products=product_details
+					)
+				except Exception as e:
+					print(f"❌ Erro ao gerar recibo de entrega (fallback): {e}")
 		else:
 			# Sem cobrança de serviço e sem produtos: gerar apenas o recibo de entrega
 			print(f"📄 Gerando apenas recibo de entrega - OS: {codigo} (Valor: {valor}, No Charge: {no_charge})")
@@ -1241,13 +1274,19 @@ def process_finalization():
 		else:
 			message += f" - Status: {final_status} (finalizada com cobrança)"
 		
-		if billing_order_generated and delivery_result:
-			dav_label = f" #{dav_codigo}" if dav_codigo else ""
-			message += f" - Pedido de faturamento{dav_label} criado no Unico e impresso junto ao recibo de entrega (sem lançar no Contas a Receber)"
-		elif ps_generated and ps_file:
+		if ps_generated and ps_file:
 			message += f" - PS e recibo de entrega gerados juntos: {ps_number}"
+			if has_products:
+				dav_label = f" #{dav_codigo}" if dav_codigo else ""
+				message += f" - Pedido de faturamento{dav_label} criado no Unico para os produtos"
 		elif ps_number:
 			message += f" - Título registrado no Contas a Receber: {ps_number}"
+			if has_products:
+				dav_label = f" #{dav_codigo}" if dav_codigo else ""
+				message += f" - Pedido de faturamento{dav_label} criado no Unico para os produtos"
+		elif billing_order_generated and delivery_result:
+			dav_label = f" #{dav_codigo}" if dav_codigo else ""
+			message += f" - Pedido de faturamento{dav_label} criado no Unico e impresso junto ao recibo de entrega (sem lançar no Contas a Receber)"
 		elif delivery_success:
 			message += " - Recibo de entrega gerado"
 		
