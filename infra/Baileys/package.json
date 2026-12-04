@@ -34,7 +34,7 @@
     "@types/mime-types": "^2.1.4",
     "@types/multer": "^1.4.7",
     "axios": "^1.12.2",
-    "baileys": "^7.0.0-rc14",
+    "baileys": "7.0.1",
     "bcryptjs": "^2.4.3",
     "body-parser": "^1.20.2",
     "bull": "^4.8.2",
