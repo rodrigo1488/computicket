@@ -1,10 +1,13 @@
+import io
 import unittest
 from unittest.mock import patch
 
 from flask import Flask
+from flask_login import LoginManager
 from sqlalchemy.pool import StaticPool
 
 from app import db
+from app.blueprints.support_contacts import bp as support_contacts_bp
 from app.models import KnowledgeArticle, KnowledgeCategory, User
 from app.services.copilot import CopilotError
 from app.services.support_knowledge import extract_support_solution, save_support_article
@@ -115,3 +118,93 @@ class SupportKnowledgeTest(unittest.TestCase):
 				system_name="Uniplus",
 				user_id=self.user_id,
 			)
+
+
+class SupportContactsMessageTest(unittest.TestCase):
+	def setUp(self):
+		self.app = Flask(__name__)
+		self.app.config.update(
+			SECRET_KEY="test-secret",
+			TESTING=True,
+			LOGIN_DISABLED=True,
+		)
+		LoginManager(self.app)
+		self.app.register_blueprint(support_contacts_bp)
+		self.client = self.app.test_client()
+
+	@patch("app.blueprints.support_contacts._engine")
+	def test_send_media_file_forwards_multipart_to_engine(self, engine):
+		engine.side_effect = [
+			{"ticket": {"id": 42, "status": "support", "isSupport": True}},
+			{"id": "msg-1", "body": "Manual", "mediaType": "application/pdf"},
+		]
+		resp = self.client.post(
+			"/helpdesk/api/support/conversations/42/messages",
+			data={
+				"body": "Manual",
+				"medias": (io.BytesIO(b"%PDF-1.4\n..."), "manual.pdf", "application/pdf"),
+			},
+			content_type="multipart/form-data",
+		)
+		self.assertEqual(resp.status_code, 200)
+		self.assertEqual(resp.get_json()["id"], "msg-1")
+		self.assertEqual(engine.call_count, 2)
+		self.assertEqual(engine.call_args_list[0].args, ("GET", "/support-tickets/42"))
+		post_call = engine.call_args_list[1]
+		self.assertEqual(post_call.args, ("POST", "/messages/42"))
+		self.assertEqual(post_call.kwargs["timeout"], (30, 240))
+		self.assertEqual(post_call.kwargs["data"]["body"], "Manual")
+		files = post_call.kwargs["files"]
+		self.assertEqual(len(files), 1)
+		self.assertEqual(files[0][0], "medias")
+		self.assertEqual(files[0][1][0], "manual.pdf")
+		self.assertEqual(files[0][1][2], "application/pdf")
+
+	@patch("app.blueprints.support_contacts._engine")
+	def test_send_media_rejects_file_over_100mb(self, engine):
+		engine.return_value = {"ticket": {"id": 42, "status": "support", "isSupport": True}}
+
+		class OversizedStream:
+			def seek(self, offset, whence=0):
+				self._pos = 100 * 1024 * 1024 + 1 if whence == 2 else offset
+
+			def tell(self):
+				return getattr(self, "_pos", 0)
+
+			def read(self, *_args):
+				return b""
+
+		with self.app.test_request_context(
+			"/helpdesk/api/support/conversations/42/messages",
+			method="POST",
+			data={"medias": (io.BytesIO(b"x"), "grande.zip")},
+			content_type="multipart/form-data",
+		):
+			from flask import request
+			from app.blueprints.support_contacts import send_message
+
+			request.files["medias"].stream = OversizedStream()
+			resp, status = send_message(42)
+			self.assertEqual(status, 413)
+			self.assertIn("100 MB", resp.get_json()["error"])
+		self.assertEqual(engine.call_count, 1)
+
+	@patch("app.blueprints.support_contacts._engine")
+	def test_send_media_rejects_non_support_ticket(self, engine):
+		engine.return_value = {"ticket": {"id": 99, "status": "open", "isSupport": False}}
+		resp = self.client.post(
+			"/helpdesk/api/support/conversations/99/messages",
+			data={"medias": (io.BytesIO(b"audio"), "gravacao.webm", "audio/webm")},
+			content_type="multipart/form-data",
+		)
+		self.assertEqual(resp.status_code, 404)
+		self.assertEqual(engine.call_count, 1)
+
+	@patch("app.blueprints.support_contacts._engine")
+	def test_send_empty_text_without_file_returns_400(self, engine):
+		resp = self.client.post(
+			"/helpdesk/api/support/conversations/42/messages",
+			json={"body": "   "},
+		)
+		self.assertEqual(resp.status_code, 400)
+		engine.assert_not_called()

@@ -1,20 +1,38 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LifeBuoy, LoaderCircle, Pencil, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
+import { LifeBuoy, LoaderCircle, Paperclip, Pencil, Plus, Send, Sparkles, Trash2, X, Zap } from "lucide-react";
 import { Link } from "@/components/tabs/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AudioTranscript, ThreadMedia } from "@/components/helpdesk/ThreadMedia";
 import { WhatsAppFormattedText } from "@/components/helpdesk/WhatsAppFormattedText";
 import { MediaViewer, type MediaViewerItem } from "@/components/media/MediaViewer";
+import { ComposerAttachZone, ComposerFilePreview } from "@/components/ui/ComposerAttachZone";
+import {
+  audioRecorderErrorMessage,
+  ComposerMicButton,
+  ComposerRecordingBar,
+  useAudioRecorder,
+} from "@/components/ui/ComposerAudioRecorder";
 import { ComposerTextarea } from "@/components/ui/ComposerTextarea";
 import { Modal } from "@/components/ui/Modal";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
 import { flask } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { helpdesk, unwrapConnections, type HelpdeskMessage } from "@/lib/helpdesk";
-import { isPlaceholderAudioBody, mediaKind } from "@/lib/helpdeskMedia";
-import { sortMessagesChronologically } from "@/lib/helpdeskMessages";
+import {
+  helpdesk,
+  helpdeskMediaSizeError,
+  unwrapConnections,
+  unwrapQuickMessages,
+  type HelpdeskMessage,
+  type QuickMessage,
+} from "@/lib/helpdesk";
+import { isInlinePlayableMedia, isPlaceholderAudioBody, mediaKind } from "@/lib/helpdeskMedia";
+import {
+  mergeMessageIntoThread,
+  retainOptimisticMessages,
+  sortMessagesChronologically,
+} from "@/lib/helpdeskMessages";
 
 type Folder = { id: number; name: string; contactsCount?: number };
 type ConnectionChoice = { id: number | null; name: string };
@@ -41,6 +59,7 @@ type OpenChat = {
   contact: SupportContact;
   systemId: number;
 };
+type SupportMessagesRes = { messages: HelpdeskMessage[] };
 
 const emptyContact = { name: "", number: "", supportWhatsappId: "" };
 
@@ -54,6 +73,7 @@ function formatClock(value?: string | null) {
 export function SupportContactsWorkspace() {
   const qc = useQueryClient();
   const threadRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const stickToBottomRef = useRef(true);
   const [folderId, setFolderId] = useState<number | null>(null);
   const [folderModal, setFolderModal] = useState(false);
@@ -65,6 +85,8 @@ export function SupportContactsWorkspace() {
   const [openChats, setOpenChats] = useState<OpenChat[]>([]);
   const [activeContactId, setActiveContactId] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [pendingFiles, setPendingFiles] = useState<Record<number, File | null>>({});
+  const [quickOpen, setQuickOpen] = useState(false);
   const [error, setError] = useState("");
   const [knowledge, setKnowledge] = useState<KnowledgeDraft | null>(null);
   const [savedUrl, setSavedUrl] = useState("");
@@ -96,6 +118,12 @@ export function SupportContactsWorkspace() {
   });
   const connectionOptions = useMemo(() => unwrapConnections(connections.data), [connections.data]);
 
+  const quicks = useQuery({
+    queryKey: ["hd-quick-messages"],
+    queryFn: async () => unwrapQuickMessages(await helpdesk.quickMessages()),
+  });
+  const quickItems = quicks.data || [];
+
   const selectedFolder = folderList.find((folder) => folder.id === folderId) || null;
   const visibleChats = openChats.flatMap((chat) => {
     if (folderId != null && chat.systemId === folderId) {
@@ -112,15 +140,30 @@ export function SupportContactsWorkspace() {
   const labelOtherSystems = visibleChats.some((chat) => chat.systemId !== folderId);
   const activeTicketId = activeChat?.ticketId ?? null;
   const draft = activeTicketId != null ? drafts[activeTicketId] || "" : "";
+  const pendingFile = activeTicketId != null ? pendingFiles[activeTicketId] || null : null;
+  const slash = draft.startsWith("/") ? draft.slice(1).toLowerCase() : "";
+  const quickMatches = slash
+    ? quickItems.filter(
+        (q) => q.shortcode.toLowerCase().includes(slash) || q.message.toLowerCase().includes(slash),
+      )
+    : quickOpen
+      ? quickItems
+      : [];
 
   const messages = useQuery({
     queryKey: ["support-messages", activeTicketId],
     enabled: activeTicketId != null,
     refetchInterval: activeTicketId ? 4000 : false,
-    queryFn: () =>
-      flask.get<{ messages: HelpdeskMessage[] }>(
+    queryFn: async () => {
+      const res = await flask.get<SupportMessagesRes>(
         `/helpdesk/api/support/conversations/${activeTicketId}/messages?pageNumber=1`,
-      ),
+      );
+      const prev = qc.getQueryData<SupportMessagesRes>(["support-messages", activeTicketId]);
+      return {
+        ...res,
+        messages: retainOptimisticMessages(res.messages || [], prev?.messages),
+      };
+    },
   });
   const thread = useMemo(
     () => sortMessagesChronologically(messages.data?.messages || []),
@@ -129,6 +172,7 @@ export function SupportContactsWorkspace() {
 
   useEffect(() => {
     stickToBottomRef.current = true;
+    setQuickOpen(false);
   }, [activeTicketId]);
 
   useEffect(() => {
@@ -243,10 +287,132 @@ export function SupportContactsWorkspace() {
     },
     onSuccess: (_data, ticketId) => {
       setDrafts((prev) => ({ ...prev, [ticketId]: "" }));
+      setQuickOpen(false);
       qc.invalidateQueries({ queryKey: ["support-messages", ticketId] });
     },
     onError: (e) => setError(e instanceof Error ? e.message : "Não foi possível enviar"),
   });
+
+  const sendFile = useMutation({
+    mutationFn: async (vars: { ticketId: number; file: File; body: string; rawText: string }) => {
+      const form = new FormData();
+      form.append("medias", vars.file);
+      form.append("body", vars.body);
+      return flask.post(`/helpdesk/api/support/conversations/${vars.ticketId}/messages`, form);
+    },
+    onMutate: async (vars) => {
+      setError("");
+      setQuickOpen(false);
+      setDrafts((prev) => ({ ...prev, [vars.ticketId]: "" }));
+      setPendingFiles((prev) => ({ ...prev, [vars.ticketId]: null }));
+      if (fileRef.current) fileRef.current.value = "";
+      const previous = qc.getQueryData<SupportMessagesRes>(["support-messages", vars.ticketId]);
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const mediaType = vars.file.type || "application/octet-stream";
+      const objectUrl = isInlinePlayableMedia(mediaType, vars.file.name)
+        ? URL.createObjectURL(vars.file)
+        : null;
+      const optimistic: HelpdeskMessage = {
+        id: tempId,
+        body: vars.body || (vars.file.type.startsWith("audio/") ? "Áudio" : vars.file.name),
+        fromMe: true,
+        createdAt: new Date().toISOString(),
+        ack: 0,
+        mediaType,
+        mediaUrl: objectUrl,
+      };
+      qc.setQueryData<SupportMessagesRes>(["support-messages", vars.ticketId], (prev) => ({
+        messages: mergeMessageIntoThread(prev?.messages, optimistic),
+      }));
+      return { previous, ticketId: vars.ticketId, objectUrl, rawText: vars.rawText, file: vars.file };
+    },
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ["support-messages", vars.ticketId] });
+    },
+    onError: (e, vars, ctx) => {
+      if (ctx?.objectUrl) URL.revokeObjectURL(ctx.objectUrl);
+      if (ctx?.previous && ctx.ticketId) {
+        qc.setQueryData(["support-messages", ctx.ticketId], ctx.previous);
+      }
+      if (ctx?.rawText != null) {
+        setDrafts((prev) => ({ ...prev, [vars.ticketId]: ctx.rawText }));
+      }
+      if (ctx?.file && !ctx.file.type.startsWith("audio/")) {
+        setPendingFiles((prev) => ({ ...prev, [vars.ticketId]: ctx.file }));
+      }
+      setError(e instanceof Error ? e.message : "Não foi possível enviar o arquivo");
+    },
+  });
+
+  function attachComposerFile(file: File) {
+    if (activeTicketId == null) return;
+    const tooBig = helpdeskMediaSizeError(file);
+    if (tooBig) {
+      setError(tooBig);
+      return;
+    }
+    setError("");
+    setPendingFiles((prev) => ({ ...prev, [activeTicketId]: file }));
+  }
+
+  const sendVoiceRef = useRef<(file: File) => void>(() => {});
+  sendVoiceRef.current = (voice) => {
+    if (activeTicketId == null) return;
+    sendFile.mutate({
+      ticketId: activeTicketId,
+      file: voice,
+      body: "",
+      rawText: "",
+    });
+  };
+  const recorder = useAudioRecorder({
+    onAutoStop: (voice) => sendVoiceRef.current(voice),
+  });
+  const cancelRecording = recorder.cancel;
+
+  useEffect(() => () => cancelRecording(), [activeTicketId, cancelRecording]);
+
+  async function startRecording() {
+    if (activeTicketId == null || send.isPending || sendFile.isPending) return;
+    setError("");
+    setQuickOpen(false);
+    try {
+      await recorder.start();
+    } catch (err) {
+      setError(audioRecorderErrorMessage(err));
+    }
+  }
+
+  async function sendRecording() {
+    const voice = await recorder.stop();
+    if (!voice) {
+      setError("Gravação muito curta.");
+      return;
+    }
+    sendVoiceRef.current(voice);
+  }
+
+  function insertQuick(item: QuickMessage) {
+    if (activeTicketId == null) return;
+    setDrafts((prev) => ({ ...prev, [activeTicketId]: item.message }));
+    setQuickOpen(false);
+  }
+
+  function submitComposer() {
+    if (recorder.recording || activeTicketId == null) return;
+    if (send.isPending || sendFile.isPending) return;
+    if (pendingFile) {
+      sendFile.mutate({
+        ticketId: activeTicketId,
+        file: pendingFile,
+        body: draft.trim(),
+        rawText: draft,
+      });
+      return;
+    }
+    if (!draft.trim()) return;
+    send.mutate(activeTicketId);
+  }
 
   const previewKnowledge = useMutation({
     mutationFn: async () => {
@@ -312,6 +478,15 @@ export function SupportContactsWorkspace() {
   }
 
   function closeChat(contactId: number) {
+    const closing = openChats.find((item) => item.contactId === contactId);
+    if (closing) {
+      setPendingFiles((prev) => {
+        if (!(closing.ticketId in prev)) return prev;
+        const next = { ...prev };
+        delete next[closing.ticketId];
+        return next;
+      });
+    }
     setOpenChats((prev) => prev.filter((item) => item.contactId !== contactId));
     setActiveContactId((current) => (current === contactId ? null : current));
   }
@@ -348,7 +523,15 @@ export function SupportContactsWorkspace() {
   const openingId = openChat.isPending ? openChat.variables?.id : null;
 
   return (
-    <div className="flex h-0 min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface">
+    <div
+      className="flex h-0 min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface"
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer?.types || []).includes("Files")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (Array.from(e.dataTransfer?.types || []).includes("Files")) e.preventDefault();
+      }}
+    >
       <header className="shrink-0 border-b border-line bg-surface">
         <div className="flex items-center justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
@@ -574,6 +757,14 @@ export function SupportContactsWorkspace() {
             </div>
           ) : (
             <section className="flex min-h-0 min-w-0 flex-1 basis-0 flex-col overflow-hidden bg-chat">
+              <ComposerAttachZone
+                enabled={!recorder.recording}
+                onFiles={(files) => {
+                  const file = files[0];
+                  if (file) attachComposerFile(file);
+                }}
+                className="flex min-h-0 flex-1 basis-0 flex-col overflow-hidden"
+              >
               <header className="flex shrink-0 items-center justify-between gap-3 border-b border-chat-border bg-surface px-4 py-2.5">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-ink">{activeChat.contact.name}</p>
@@ -673,37 +864,124 @@ export function SupportContactsWorkspace() {
                 className="relative shrink-0 border-t border-chat-border bg-chat-composer px-3 py-2"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!activeTicketId || !draft.trim() || send.isPending) return;
-                  send.mutate(activeTicketId);
+                  submitComposer();
                 }}
               >
-                <div className="flex items-end gap-2">
-                  <ComposerTextarea
-                    value={draft}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      if (activeTicketId == null) return;
-                      setDrafts((prev) => ({ ...prev, [activeTicketId]: value }));
+                {pendingFile && activeTicketId != null ? (
+                  <ComposerFilePreview
+                    file={pendingFile}
+                    onClear={() => {
+                      setPendingFiles((prev) => ({ ...prev, [activeTicketId]: null }));
+                      if (fileRef.current) fileRef.current.value = "";
                     }}
-                    onSubmitShortcut={() => {
-                      if (!activeTicketId || !draft.trim() || send.isPending) return;
-                      send.mutate(activeTicketId);
-                    }}
-                    placeholder="Digite a mensagem"
-                    autoComplete="off"
-                    className="bg-surface text-ink placeholder:text-muted"
                   />
-                  <button
-                    type="submit"
-                    disabled={send.isPending || !draft.trim()}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-brand px-3.5 text-sm font-medium text-white disabled:opacity-40"
-                    aria-label="Enviar"
-                  >
-                    {send.isPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                    Enviar
-                  </button>
-                </div>
+                ) : null}
+                {quickMatches.length ? (
+                  <div className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-48 overflow-y-auto rounded-lg border border-line bg-surface py-1 shadow-lg">
+                    {quickMatches.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="block w-full px-3 py-2 text-left hover:bg-wash"
+                        onClick={() => insertQuick(item)}
+                      >
+                        <span className="text-xs font-semibold text-brand">/{item.shortcode}</span>
+                        <span className="mt-0.5 block truncate text-sm text-ink">{item.message}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : quickOpen && !slash ? (
+                  <div className="absolute inset-x-3 bottom-full z-10 mb-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-muted shadow-lg">
+                    {quicks.isLoading
+                      ? "Carregando respostas rápidas…"
+                      : "Nenhuma resposta rápida cadastrada."}
+                  </div>
+                ) : null}
+                {recorder.recording ? (
+                  <ComposerRecordingBar
+                    elapsedMs={recorder.elapsedMs}
+                    sending={sendFile.isPending || recorder.status === "stopping"}
+                    onCancel={() => recorder.cancel()}
+                    onSend={() => void sendRecording()}
+                  />
+                ) : (
+                  <div className="flex items-end gap-1.5 sm:gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setQuickOpen((v) => !v)}
+                      className={cn(
+                        "inline-flex h-9 shrink-0 items-center justify-center text-muted hover:text-ink",
+                        quickOpen && "text-brand",
+                      )}
+                      aria-label="Respostas rápidas"
+                      title="Respostas rápidas"
+                    >
+                      <Zap className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileRef.current?.click()}
+                      className="inline-flex h-9 shrink-0 items-center justify-center text-muted hover:text-ink disabled:opacity-40"
+                      aria-label="Anexar arquivo ou documento"
+                      title="Anexar arquivo ou documento"
+                      disabled={sendFile.isPending}
+                    >
+                      <Paperclip className="h-5 w-5" />
+                    </button>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      className="hidden"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (file) attachComposerFile(file);
+                        event.target.value = "";
+                      }}
+                    />
+                    <ComposerTextarea
+                      value={draft}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        if (activeTicketId == null) return;
+                        setDrafts((prev) => ({ ...prev, [activeTicketId]: value }));
+                        if (!value.startsWith("/")) setQuickOpen(false);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape" && quickOpen) {
+                          event.preventDefault();
+                          setQuickOpen(false);
+                        }
+                      }}
+                      onSubmitShortcut={submitComposer}
+                      placeholder="Digite uma mensagem ou /atalho"
+                      autoComplete="off"
+                      title="Cole uma imagem (Ctrl+V) ou arraste um arquivo · Shift+Enter para quebrar linha"
+                      className="bg-surface text-ink placeholder:text-muted"
+                    />
+                    {draft.trim() || pendingFile ? (
+                      <button
+                        type="submit"
+                        disabled={send.isPending || sendFile.isPending || (!draft.trim() && !pendingFile)}
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-white disabled:opacity-40"
+                        aria-label="Enviar"
+                        title="Enviar"
+                      >
+                        {send.isPending || sendFile.isPending ? (
+                          <LoaderCircle className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Send className="h-4 w-4" />
+                        )}
+                      </button>
+                    ) : (
+                      <ComposerMicButton
+                        disabled={sendFile.isPending || send.isPending}
+                        onClick={() => void startRecording()}
+                      />
+                    )}
+                  </div>
+                )}
               </form>
+              </ComposerAttachZone>
             </section>
           )}
         </>

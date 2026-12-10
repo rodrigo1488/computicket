@@ -1,12 +1,12 @@
 """Pastas e contatos de suporte — conversa direta, fora do Help Desk."""
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from flask_login import current_user, login_required
 
 from ..engine_client import EngineError, agent_request
 from ..support_routing import is_support_ticket
-from .helpdesk import _execute_ai, _fail, _normalize_messages
+from .helpdesk import _execute_ai, _fail, _normalize_messages, _send_engine_media_files
 from ..services.support_knowledge import extract_support_solution, save_support_article
 
 bp = Blueprint("support_contacts", __name__, url_prefix="/helpdesk/api/support")
@@ -186,11 +186,14 @@ def list_messages(ticket_id: int):
 @bp.route("/conversations/<int:ticket_id>/messages", methods=["POST"])
 @login_required
 def send_message(ticket_id: int):
-	payload = request.get_json(silent=True) or {}
-	body = str(payload.get("body") or payload.get("message") or "").strip()
-	if not body:
-		return jsonify({"error": "Digite a mensagem."}), 400
 	try:
+		if request.files:
+			_require_support_ticket(ticket_id)
+			return _send_engine_media_files(ticket_id, requester=_engine)
+		payload = request.get_json(silent=True) or {}
+		body = str(payload.get("body") or payload.get("message") or "").strip()
+		if not body:
+			return jsonify({"error": "Digite a mensagem."}), 400
 		_require_support_ticket(ticket_id)
 		result = _engine("POST", f"/messages/{ticket_id}", json={"body": body})
 		if not isinstance(result, (dict, list)):
@@ -198,6 +201,15 @@ def send_message(ticket_id: int):
 		return jsonify(result)
 	except EngineError as exc:
 		return _fail(exc)
+	except Exception:
+		current_app.logger.exception("Falha ao enviar mensagem em contatos de suporte")
+		if request.files:
+			return jsonify(
+				{
+					"error": "Não foi possível enviar o arquivo. Tente novamente; se persistir, envie um vídeo menor ou em MP4."
+				}
+			), 500
+		return jsonify({"error": "Não foi possível enviar a mensagem. Tente novamente."}), 500
 
 
 @bp.route("/conversations/<int:ticket_id>/knowledge/preview", methods=["POST"])

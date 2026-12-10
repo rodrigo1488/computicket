@@ -1419,54 +1419,58 @@ def ai_suggest_ticket(ticket_id: int):
     return _execute_ai("suggest_ticket", f"conversation:{ticket_id}", ticket_id, run)
 
 
+def _send_engine_media_files(ticket_id: int, requester=agent_request):
+    storages = request.files.getlist("medias") or list(request.files.values())
+    files = []
+    for storage in storages:
+        stream = storage.stream
+        size = None
+        if hasattr(stream, "seek") and hasattr(stream, "tell"):
+            try:
+                stream.seek(0, os.SEEK_END)
+                size = stream.tell()
+                stream.seek(0)
+            except (OSError, ValueError):
+                size = None
+        if size is not None and size > 100 * 1024 * 1024:
+            return jsonify(
+                {"error": "Arquivo muito grande. O WhatsApp aceita no máximo 100 MB."}
+            ), 413
+        filename = storage.filename or "arquivo"
+        files.append(
+            (
+                "medias",
+                (
+                    filename,
+                    stream,
+                    storage.mimetype or _media_mime(filename),
+                ),
+            )
+        )
+    data = {k: v for k, v in request.form.items()}
+    if "body" not in data:
+        data["body"] = request.form.get("message") or ""
+    quoted = request.form.get("quotedMsg") or request.form.get("quotedMsgId")
+    if quoted and "quotedMsg" not in data:
+        data["quotedMsg"] = quoted
+    result = requester(
+        "POST",
+        f"/messages/{ticket_id}",
+        files=files,
+        data=data,
+        timeout=(30, 240),
+    )
+    if not isinstance(result, (dict, list)):
+        return jsonify({"ok": True})
+    return jsonify(result)
+
+
 @helpdesk_bp.route("/api/conversations/<int:ticket_id>/messages", methods=["POST"])
 @login_required
 def send_message(ticket_id: int):
     try:
         if request.files:
-            storages = request.files.getlist("medias") or list(request.files.values())
-            files = []
-            for storage in storages:
-                stream = storage.stream
-                size = None
-                if hasattr(stream, "seek") and hasattr(stream, "tell"):
-                    try:
-                        stream.seek(0, os.SEEK_END)
-                        size = stream.tell()
-                        stream.seek(0)
-                    except (OSError, ValueError):
-                        size = None
-                if size is not None and size > 100 * 1024 * 1024:
-                    return jsonify(
-                        {"error": "Arquivo muito grande. O WhatsApp aceita no máximo 100 MB."}
-                    ), 413
-                filename = storage.filename or "arquivo"
-                files.append(
-                    (
-                        "medias",
-                        (
-                            filename,
-                            stream,
-                            storage.mimetype or _media_mime(filename),
-                        ),
-                    )
-                )
-            data = {k: v for k, v in request.form.items()}
-            if "body" not in data:
-                data["body"] = request.form.get("message") or ""
-            quoted = request.form.get("quotedMsg") or request.form.get("quotedMsgId")
-            if quoted and "quotedMsg" not in data:
-                data["quotedMsg"] = quoted
-            result = agent_request(
-                "POST",
-                f"/messages/{ticket_id}",
-                files=files,
-                data=data,
-                timeout=(30, 240),
-            )
-            if not isinstance(result, (dict, list)):
-                return jsonify({"ok": True})
-            return jsonify(result)
+            return _send_engine_media_files(ticket_id)
         payload = request.get_json(silent=True) or {}
         body = payload.get("body") or payload.get("message") or ""
         data = {"body": body}
