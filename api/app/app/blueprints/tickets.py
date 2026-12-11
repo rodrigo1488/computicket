@@ -508,7 +508,9 @@ def create_ticket():
 		external_clients = [c for c in external_clients if match(c)]
 	# Filtrar apenas usuários ativos (status = '1')
 	users = User.query.filter_by(status='1').order_by(User.name.asc()).all()
-	services = Service.query.order_by(Service.name.asc()).all()
+	services = Service.query.filter(
+		(Service.is_additional.is_(False)) | (Service.is_additional.is_(None))
+	).order_by(Service.name.asc()).all()
 	# Converter serviços para dicionários para serialização JSON
 	services_dict = [{"id": s.id, "name": s.name, "hourly_rate": s.hourly_rate} for s in services]
 	
@@ -1758,7 +1760,9 @@ def edit_ticket(ticket_id: int):
 	
 	# Buscar dados para o formulário
 	users = User.query.filter_by(status="1").order_by(User.name.asc()).all()
-	services = Service.query.order_by(Service.name.asc()).all()
+	services = Service.query.filter(
+		(Service.is_additional.is_(False)) | (Service.is_additional.is_(None))
+	).order_by(Service.name.asc()).all()
 	clients = Client.query.order_by(Client.name.asc()).all()
 	
 	# Buscar clientes externos
@@ -2113,7 +2117,9 @@ def api_services():
 	"""API para buscar serviços"""
 	try:
 		print(f"🔍 API Services chamada por: {current_user.name}")
-		services = Service.query.order_by(Service.name).all()
+		services = Service.query.filter(
+			(Service.is_additional.is_(False)) | (Service.is_additional.is_(None))
+		).order_by(Service.name).all()
 		print(f"🔍 Serviços encontrados: {len(services)}")
 		
 		services_data = []

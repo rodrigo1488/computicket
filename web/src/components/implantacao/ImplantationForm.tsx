@@ -1,13 +1,11 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
-import { flask, type PageRes } from "@/lib/api";
+import { PrimaryButton } from "@/components/ui/UnderlineField";
+import { ClientSelect } from "@/components/ui/ClientSelect";
+import { flask } from "@/lib/api";
 import type { ImplantationDetail, ImplantationModel } from "@/components/implantacao/types";
 import { TechnicianSelect } from "@/components/implantacao/TechnicianSelect";
-
-type Client = { id: number; name: string };
 
 export function ImplantationForm({
   models,
@@ -22,16 +20,11 @@ export function ImplantationForm({
   const [modelId, setModelId] = useState(defaultModelId ? String(defaultModelId) : "");
   const [stepId, setStepId] = useState("");
   const [clientId, setClientId] = useState("");
-  const [q, setQ] = useState("");
+  const [clientName, setClientName] = useState("");
   const [notes, setNotes] = useState("");
   const [assignedTo, setAssignedTo] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-
-  const clients = useQuery({
-    queryKey: ["clients", q],
-    queryFn: () => flask.get<PageRes<Client>>(`/api/web/clients?q=${encodeURIComponent(q)}&per_page=30`),
-  });
 
   const selectedModel = useMemo(
     () => models.find((m) => String(m.id) === modelId) || lockedModel || null,
@@ -54,13 +47,12 @@ export function ImplantationForm({
       setError("Selecione o técnico responsável.");
       return;
     }
-    const client = (clients.data?.items || []).find((c) => String(c.id) === clientId);
     setSaving(true);
     try {
       const created = await flask.post<ImplantationDetail>("/api/implantacao/items", {
         model_id: Number(modelId || defaultModelId),
         external_client_id: Number(clientId),
-        external_client_name: client?.name || "",
+        external_client_name: clientName,
         step_id: stepId ? Number(stepId) : undefined,
         assigned_to_id: Number(assignedTo),
         notes,
@@ -101,22 +93,17 @@ export function ImplantationForm({
         </p>
       )}
 
-      <UnderlineField label="Buscar cliente" value={q} onChange={setQ} placeholder="Nome, documento…" />
-      <label className="block">
-        <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted">Cliente</span>
-        <select
-          value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-          className="mt-1 w-full border-0 border-b border-line bg-transparent py-2 text-[15px] text-ink"
-        >
-          <option value="">Selecione…</option>
-          {(clients.data?.items || []).map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <ClientSelect
+        label="Cliente"
+        value={clientId}
+        selectedName={clientName}
+        placeholder="Selecione…"
+        searchPlaceholder="Nome, documento…"
+        onChange={(id, client) => {
+          setClientId(id);
+          setClientName(client?.name || "");
+        }}
+      />
 
       <label className="block">
         <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted">Etapa inicial</span>

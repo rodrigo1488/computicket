@@ -365,3 +365,160 @@ def html_to_reportlab(html: Optional[str]) -> str:
 	while conv.out and conv.out[-1] == "<br/>":
 		conv.out.pop()
 	return "".join(conv.out).strip()
+
+
+_MD_FENCE_RE = re.compile(r"^\s*```")
+_MD_HEADING_RE = re.compile(r"^\s*#{1,6}\s+(.*)$")
+_MD_HR_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
+_MD_CHECKLIST_RE = re.compile(r"^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$")
+_MD_UL_RE = re.compile(r"^(\s*)[-*+]\s+(.*)$")
+_MD_OL_RE = re.compile(r"^(\s*)(\d+)[.)]\s+(.*)$")
+_MD_QUOTE_RE = re.compile(r"^\s*>\s?(.*)$")
+
+
+def _md_inline_to_reportlab(raw: str) -> str:
+	"""Converte formatação Markdown inline para XML seguro do ReportLab Paragraph."""
+	code_tokens: list[str] = []
+
+	def _store_code(match: re.Match) -> str:
+		idx = len(code_tokens)
+		code_tokens.append(f'<font name="Courier">{escape(match.group(1), quote=False)}</font>')
+		return f"\x00CODE{idx}\x00"
+
+	text = re.sub(r"`([^`]+)`", _store_code, raw)
+	text = escape(text, quote=False)
+
+	# Imagens ![alt](url) -> alt
+	text = re.sub(r"!\[([^\]]*)\]\([^)\s]+(?:\s+\"[^\"]*\")?\)", lambda m: m.group(1) or "[imagem]", text)
+	# Links [texto](url) -> texto sublinhado
+	text = re.sub(r"\[([^\]]+)\]\([^)\s]+(?:\s+\"[^\"]*\")?\)", r"<u>\1</u>", text)
+
+	# Negrito + itálico
+	text = re.sub(r"\*\*\*([^*]+)\*\*\*", r"<b><i>\1</i></b>", text)
+	text = re.sub(r"___([^_]+)___", r"<b><i>\1</i></b>", text)
+	# Negrito
+	text = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", text)
+	text = re.sub(r"__([^_]+)__", r"<b>\1</b>", text)
+	# Itálico (evitando quebrar palavras com underscore interno tipo foo_bar_baz)
+	text = re.sub(r"(^|[^\w*])\*([^*\n]+)\*(?!\*)", r"\1<i>\2</i>", text)
+	text = re.sub(r"(^|[^\w_])_([^_\n]+)_(?!\w)", r"\1<i>\2</i>", text)
+	# Tachado
+	text = re.sub(r"~~([^~]+)~~", r"<strike>\1</strike>", text)
+
+	for idx, token in enumerate(code_tokens):
+		text = text.replace(f"\x00CODE{idx}\x00", token)
+	return text
+
+
+def markdown_to_reportlab(markdown: Optional[str]) -> str:
+	"""Converte texto Markdown em XML seguro para reportlab.platypus.Paragraph.
+
+	Garante que **negrito**, *itálico*, ~~tachado~~, `código`, títulos, listas e
+	citações sejam impressos com formatação real em vez de asteriscos literais.
+	"""
+	if not markdown or not str(markdown).strip():
+		return ""
+	lines = str(markdown).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+	out: list[str] = []
+	in_code = False
+
+	for line in lines:
+		if _MD_FENCE_RE.match(line):
+			in_code = not in_code
+			continue
+		if in_code:
+			escaped_code = escape(line, quote=False).replace(" ", "&nbsp;")
+			out.append(f'<font name="Courier">{escaped_code}</font>')
+			continue
+
+		if not line.strip():
+			out.append("")
+			continue
+
+		if _MD_HR_RE.match(line):
+			out.append("────────────────────")
+			continue
+
+		m = _MD_HEADING_RE.match(line)
+		if m:
+			out.append(f"<b>{_md_inline_to_reportlab(m.group(1).strip())}</b>")
+			continue
+
+		m = _MD_CHECKLIST_RE.match(line)
+		if m:
+			indent = "&nbsp;" * min(len(m.group(1)) * 2, 12)
+			mark = "[x]" if m.group(2).lower() == "x" else "[ ]"
+			out.append(f"{indent}{mark} {_md_inline_to_reportlab(m.group(3))}")
+			continue
+
+		m = _MD_UL_RE.match(line)
+		if m:
+			indent = "&nbsp;" * min(len(m.group(1)) * 2, 12)
+			out.append(f"{indent}• {_md_inline_to_reportlab(m.group(2))}")
+			continue
+
+		m = _MD_OL_RE.match(line)
+		if m:
+			indent = "&nbsp;" * min(len(m.group(1)) * 2, 12)
+			out.append(f"{indent}{m.group(2)}. {_md_inline_to_reportlab(m.group(3))}")
+			continue
+
+		m = _MD_QUOTE_RE.match(line)
+		if m:
+			out.append(f"<i>| {_md_inline_to_reportlab(m.group(1))}</i>")
+			continue
+
+		out.append(_md_inline_to_reportlab(line))
+
+	return "<br/>".join(out)
+
+
+def markdown_to_plain_text(markdown: Optional[str]) -> str:
+	"""Remove marcações Markdown para saídas de texto puro (térmica ESC/POS, CSV/Excel)."""
+	if not markdown or not str(markdown).strip():
+		return ""
+	lines = str(markdown).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+	out: list[str] = []
+	in_code = False
+
+	for line in lines:
+		if _MD_FENCE_RE.match(line):
+			in_code = not in_code
+			continue
+		if in_code:
+			out.append(line)
+			continue
+		if _MD_HR_RE.match(line):
+			out.append("---")
+			continue
+		cleaned = line
+		m = _MD_HEADING_RE.match(cleaned)
+		if m:
+			cleaned = m.group(1).strip()
+		else:
+			m = _MD_CHECKLIST_RE.match(cleaned)
+			if m:
+				mark = "[x]" if m.group(2).lower() == "x" else "[ ]"
+				cleaned = f"{m.group(1)}{mark} {m.group(3)}"
+			else:
+				m = _MD_UL_RE.match(cleaned)
+				if m:
+					cleaned = f"{m.group(1)}• {m.group(2)}"
+				else:
+					m = _MD_QUOTE_RE.match(cleaned)
+					if m:
+						cleaned = f"| {m.group(1)}"
+
+		cleaned = re.sub(r"!\[([^\]]*)\]\([^)\s]+(?:\s+\"[^\"]*\")?\)", lambda mm: mm.group(1) or "", cleaned)
+		cleaned = re.sub(r"\[([^\]]+)\]\([^)\s]+(?:\s+\"[^\"]*\")?\)", r"\1", cleaned)
+		cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
+		cleaned = re.sub(r"\*\*\*([^*]+)\*\*\*", r"\1", cleaned)
+		cleaned = re.sub(r"___([^_]+)___", r"\1", cleaned)
+		cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
+		cleaned = re.sub(r"__([^_]+)__", r"\1", cleaned)
+		cleaned = re.sub(r"(^|[^\w*])\*([^*\n]+)\*(?!\*)", r"\1\2", cleaned)
+		cleaned = re.sub(r"(^|[^\w_])_([^_\n]+)_(?!\w)", r"\1\2", cleaned)
+		cleaned = re.sub(r"~~([^~]+)~~", r"\1", cleaned)
+		out.append(cleaned)
+
+	return "\n".join(out).strip()

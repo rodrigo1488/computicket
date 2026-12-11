@@ -466,8 +466,27 @@ def user_availability(user_id: int):
 	return jsonify({"hours": [s.hour for s in slots]})
 
 
+def _parse_bool_flag(raw) -> bool | None:
+	if raw is None:
+		return None
+	if isinstance(raw, bool):
+		return raw
+	text = str(raw).strip().lower()
+	if text in ("1", "true", "sim", "yes", "on"):
+		return True
+	if text in ("0", "false", "nao", "não", "no", "off"):
+		return False
+	return None
+
+
 def _service_json(s: Service):
-	return {"id": s.id, "name": s.name, "description": s.description or "", "hourly_rate": float(s.hourly_rate or 0)}
+	return {
+		"id": s.id,
+		"name": s.name,
+		"description": s.description or "",
+		"hourly_rate": float(s.hourly_rate or 0),
+		"is_additional": bool(getattr(s, "is_additional", False)),
+	}
 
 
 @bp.route("/services")
@@ -475,6 +494,14 @@ def _service_json(s: Service):
 def services():
 	q = (request.args.get("q") or "").strip().lower()
 	query = Service.query
+	is_additional_param = request.args.get("is_additional")
+	if is_additional_param is None:
+		is_additional_param = request.args.get("adicional")
+	is_additional_filter = _parse_bool_flag(is_additional_param)
+	if is_additional_filter is True:
+		query = query.filter(Service.is_additional.is_(True))
+	elif is_additional_filter is False:
+		query = query.filter((Service.is_additional.is_(False)) | (Service.is_additional.is_(None)))
 	if q:
 		like = f"%{q}%"
 		query = query.filter((Service.name.ilike(like)) | (Service.description.ilike(like)))
@@ -504,10 +531,12 @@ def create_service_json():
 		return jsonify({"error": "Nome é obrigatório."}), 400
 	if Service.query.filter_by(name=name).first():
 		return jsonify({"error": "Já existe um serviço com esse nome."}), 400
+	raw_additional = data.get("is_additional") if "is_additional" in data else data.get("adicional")
 	s = Service(
 		name=name,
 		description=(data.get("description") or "").strip(),
 		hourly_rate=float(data.get("hourly_rate") or 0),
+		is_additional=bool(_parse_bool_flag(raw_additional)),
 	)
 	db.session.add(s)
 	db.session.commit()
@@ -536,6 +565,11 @@ def service_item(service_id: int):
 			s.hourly_rate = float(data.get("hourly_rate") or 0)
 		except (TypeError, ValueError):
 			return jsonify({"error": "Valor hora inválido."}), 400
+	if "is_additional" in data or "adicional" in data:
+		raw_additional = data.get("is_additional") if "is_additional" in data else data.get("adicional")
+		parsed = _parse_bool_flag(raw_additional)
+		if parsed is not None:
+			s.is_additional = parsed
 	db.session.commit()
 	return jsonify(_service_json(s))
 

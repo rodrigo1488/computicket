@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
+import { MarkdownEditor } from "@/components/knowledge/MarkdownEditor";
 import { flask } from "@/lib/api";
 import type { TimeEntry } from "@/lib/format";
 import { TicketImagePicker } from "@/components/tickets/TicketImages";
@@ -166,20 +167,26 @@ export function TimeEntryDialog({
           : "Registrar apontamento";
 
   return (
-    <Modal open={open} onClose={onClose} title={title}>
+    <Modal open={open} onClose={onClose} title={title} wide>
       <div className="space-y-5">
-        <UnderlineField label="Início" type="datetime-local" value={start} onChange={setStart} />
-        <UnderlineField label="Fim" type="datetime-local" value={end} onChange={setEnd} />
-        <label className="block">
-          <span className="text-[11px] font-medium tracking-[0.08em] text-muted uppercase">Comentário</span>
-          <textarea
+        <div className="grid gap-4 sm:grid-cols-2">
+          <UnderlineField label="Início" type="datetime-local" value={start} onChange={setStart} />
+          <UnderlineField label="Fim" type="datetime-local" value={end} onChange={setEnd} />
+        </div>
+        <div className="block space-y-2">
+          <span className="block text-[11px] font-medium tracking-[0.08em] text-muted uppercase">
+            Descrição (Markdown)
+          </span>
+          <MarkdownEditor
+            compact
+            enableImageUpload={false}
             value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            rows={3}
-            placeholder="O que foi feito nesta sessão"
-            className="mt-1 w-full border-0 border-b border-line bg-transparent py-2 text-[15px] text-ink"
+            onChange={setComment}
+            disabled={saving}
+            placeholder="O que foi feito nesta sessão (suporta **negrito**, *itálico*, listas, checklist…)"
+            ariaLabel="Descrição do apontamento em Markdown"
           />
-        </label>
+        </div>
         {mode !== "edit" ? <TicketImagePicker files={images} onChange={setImages} disabled={saving} /> : null}
         {loadingTimes ? <p className="text-xs text-muted">Carregando horários…</p> : null}
         {error ? <p className="text-sm text-open">{error}</p> : null}

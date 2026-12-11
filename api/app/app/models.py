@@ -258,6 +258,7 @@ class Service(db.Model):
 	name = db.Column(db.String(120), nullable=False, unique=True)
 	description = db.Column(db.Text)
 	hourly_rate = db.Column(db.Float, default=0.0)  # valor hora técnica
+	is_additional = db.Column(db.Boolean, default=False, nullable=False)
 	tickets = db.relationship("Ticket", backref="service", lazy=True)
 
 	def __repr__(self) -> str:

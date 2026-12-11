@@ -3,6 +3,7 @@ from flask_login import login_required
 from datetime import datetime, timedelta
 from sqlalchemy import func, and_, desc
 from ..models import Ticket, TimeEntry, User, Client, Service, ServiceOrder
+from ..rich_text_utils import markdown_to_plain_text, markdown_to_reportlab
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
@@ -1343,8 +1344,8 @@ def generate_hours_by_client_pdf(data):
 					entry_date = datetime.fromisoformat(entry['created_at']).strftime('%d/%m/%Y\n%H:%M') if entry['created_at'] else 'N/A'
 					charge_status = 'Não cobrar' if entry['no_charge'] else 'Cobrar'
 					
-					# Usar Paragraph para permitir quebra de linha automática
-					description_p = Paragraph(entry['description'] or "", left_cell_style)
+					# Usar Paragraph com conversão Markdown -> ReportLab para negrito/itálico/listas
+					description_p = Paragraph(markdown_to_reportlab(entry['description'] or ""), left_cell_style)
 					technician_p = Paragraph(entry['user_name'], cell_style)
 					
 					table_data.append([
@@ -1928,7 +1929,7 @@ def build_row_detail():
 				_fmt_day(entry.created_at),
 				ticket.id if ticket else entry.ticket_id,
 				ticket.display_client_name() if ticket else "—",
-				entry.comment or "—",
+				markdown_to_plain_text(entry.comment) or "—",
 				round(float(entry.hours or 0), 1),
 			])
 

@@ -132,6 +132,7 @@ def create_app() -> Flask:
 				conn.execute(text("ALTER TABLE ticket ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP"))
 				conn.execute(text("ALTER TABLE ticket ADD COLUMN IF NOT EXISTS cancelled_by_id INTEGER"))
 				conn.execute(text("ALTER TABLE ticket ADD COLUMN IF NOT EXISTS cancellation_reason TEXT"))
+				conn.execute(text("ALTER TABLE service ADD COLUMN IF NOT EXISTS is_additional BOOLEAN NOT NULL DEFAULT FALSE"))
 			try:
 				with db.engine.begin() as conn:
 					conn.execute(text(
@@ -235,6 +236,8 @@ def create_app() -> Flask:
 					s_cols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(service)").fetchall()]
 					if "hourly_rate" not in s_cols:
 						conn.exec_driver_sql("ALTER TABLE service ADD COLUMN hourly_rate FLOAT DEFAULT 0.0")
+					if "is_additional" not in s_cols:
+						conn.exec_driver_sql("ALTER TABLE service ADD COLUMN is_additional BOOLEAN DEFAULT 0")
 					# ticket: colunas de PS
 					if "ps_printed" not in t_cols:
 						conn.exec_driver_sql("ALTER TABLE ticket ADD COLUMN ps_printed BOOLEAN DEFAULT 0")

@@ -4,12 +4,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "@/components/tabs/navigation";
 import { useEffect, useState } from "react";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
+import { ClientSelect } from "@/components/ui/ClientSelect";
 import { flask, type PageRes, asItems } from "@/lib/api";
 import type { TicketDetail } from "@/lib/format";
 import { TicketImagePicker } from "@/components/tickets/TicketImages";
 
-type Client = { id: number; name: string };
-type Service = { id: number; name: string; hourly_rate: number };
+type Service = { id: number; name: string; hourly_rate: number; is_additional?: boolean };
 type UserRow = { id: number; name: string };
 
 export type TicketFormDefaults = {
@@ -48,9 +48,12 @@ export function TicketForm({
         ? String(defaults.external_client_id)
         : "",
   );
+  const [clientName, setClientName] = useState<string>(
+    ticket?.client_name || defaults?.external_client_name || "",
+  );
   const [serviceId, setServiceId] = useState<string>(ticket?.service_id ? String(ticket.service_id) : "");
   const [assigned, setAssigned] = useState<string>(ticket?.technician?.id ? String(ticket.technician.id) : "");
-  const [q, setQ] = useState(
+  const [initialClientQuery, setInitialClientQuery] = useState(
     defaults?.clientQuery || defaults?.external_client_name || "",
   );
   const [error, setError] = useState("");
@@ -58,34 +61,21 @@ export function TicketForm({
   const [contractMsg, setContractMsg] = useState("");
   const [images, setImages] = useState<File[]>([]);
 
-  const clients = useQuery({
-    queryKey: ["clients", q],
-    queryFn: () => flask.get<{ items: Client[] }>(`/api/web/clients?q=${encodeURIComponent(q)}&per_page=30`),
-  });
   const services = useQuery({
-    queryKey: ["services"],
-    queryFn: () => flask.get<PageRes<Service> | Service[]>("/api/web/services?per_page=200"),
+    queryKey: ["services", "regular"],
+    queryFn: () => flask.get<PageRes<Service> | Service[]>("/api/web/services?per_page=200&is_additional=false"),
   });
   const users = useQuery({
     queryKey: ["users"],
     queryFn: () => flask.get<PageRes<UserRow> | UserRow[]>("/api/web/users?status=1&per_page=200"),
   });
 
-  const clientOptions = (() => {
-    const items = clients.data?.items || [];
-    const prefId = defaults?.external_client_id;
-    const prefName = defaults?.external_client_name;
-    if (prefId && prefName && !items.some((c) => c.id === prefId)) {
-      return [{ id: prefId, name: prefName }, ...items];
-    }
-    return items;
-  })();
-
   useEffect(() => {
     if (ticket) {
       setTitle(ticket.title);
       setDescription(ticket.description || "");
       setSolicitante(ticket.solicitante || "");
+      if (ticket.client_name) setClientName(ticket.client_name);
       return;
     }
     if (defaults) {
@@ -94,9 +84,10 @@ export function TicketForm({
       if (defaults.solicitante != null) setSolicitante(defaults.solicitante);
       if (defaults.external_client_id) {
         setClientId(String(defaults.external_client_id));
-        setQ(defaults.clientQuery || defaults.external_client_name || "");
+        setClientName(defaults.external_client_name || "");
+        setInitialClientQuery(defaults.clientQuery || defaults.external_client_name || "");
       } else if (defaults.clientQuery) {
-        setQ(defaults.clientQuery);
+        setInitialClientQuery(defaults.clientQuery);
       }
       return;
     }
@@ -107,7 +98,7 @@ export function TicketForm({
     setDescription(sp.get("description") || "");
     setSolicitante(sp.get("client_name") || sp.get("pg_client_name") || "");
     const qClient = sp.get("pg_client_name") || sp.get("client_name") || "";
-    if (qClient) setQ(qClient);
+    if (qClient) setInitialClientQuery(qClient);
   }, [ticket, defaults, searchParams]);
 
   useEffect(() => {
@@ -145,10 +136,7 @@ export function TicketForm({
       description,
       solicitante,
       external_client_id: clientId ? Number(clientId) : null,
-      external_client_name:
-        clientOptions.find((c) => String(c.id) === String(clientId))?.name ||
-        defaults?.external_client_name ||
-        null,
+      external_client_name: clientName || defaults?.external_client_name || null,
       service_id: serviceId ? Number(serviceId) : null,
       assigned_to_id: assigned ? Number(assigned) : null,
     };
@@ -194,22 +182,16 @@ export function TicketForm({
         />
       </label>
       <UnderlineField label="Solicitante" value={solicitante} onChange={setSolicitante} />
-      <UnderlineField label="Buscar cliente" value={q} onChange={setQ} placeholder="Nome do cliente" />
-      <label className="block">
-        <span className="text-[11px] font-medium tracking-[0.08em] text-muted uppercase">Cliente</span>
-        <select
-          value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-          className="mt-1 w-full border-0 border-b border-line bg-transparent py-2"
-        >
-          <option value="">Selecione</option>
-          {(clientOptions || []).map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <ClientSelect
+        label="Cliente"
+        value={clientId}
+        selectedName={clientName}
+        initialQuery={initialClientQuery}
+        onChange={(id, client) => {
+          setClientId(id);
+          setClientName(client?.name || "");
+        }}
+      />
       <label className="block">
         <span className="text-[11px] font-medium tracking-[0.08em] text-muted uppercase">Categoria</span>
         <select

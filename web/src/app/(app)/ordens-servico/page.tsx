@@ -11,6 +11,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Pagination } from "@/components/ui/Pagination";
 import { IconAction, ViewAction, PrimaryRowAction, RowActions } from "@/components/ui/RowActions";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
+import { ClientSelect } from "@/components/ui/ClientSelect";
 import { CardsView, EntityCard, useViewMode, ViewModeToggle } from "@/components/ui/ViewMode";
 import { flask } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -102,8 +103,8 @@ export default function OSPage() {
   const [searching, setSearching] = useState(false);
   const [picked, setPicked] = useState<Picked[]>([]);
   const [openCreate, setOpenCreate] = useState(false);
-  const [clientQ, setClientQ] = useState("");
   const [clientId, setClientId] = useState("");
+  const [clientName, setClientName] = useState("");
   const [equipamento, setEquipamento] = useState("");
   const [problema, setProblema] = useState("");
   const [senha, setSenha] = useState("");
@@ -127,13 +128,6 @@ export default function OSPage() {
     observacao: string;
     technician_name?: string;
   } | null>(null);
-
-  type ClientOpt = { id: number; name: string };
-  const clients = useQuery({
-    queryKey: ["os-clients", clientQ],
-    queryFn: () => flask.get<{ items: ClientOpt[] }>(`/api/web/clients?q=${encodeURIComponent(clientQ)}&per_page=30`),
-    enabled: openCreate,
-  });
 
   const resetForm = () => {
     setTerm("");
@@ -213,8 +207,8 @@ export default function OSPage() {
   };
 
   const resetCreateForm = () => {
-    setClientQ("");
     setClientId("");
+    setClientName("");
     setEquipamento("");
     setProblema("");
     setSenha("");
@@ -801,23 +795,16 @@ export default function OSPage() {
           <p className="text-sm text-muted">
             A OS é gravada direto no Uniplus, em aberto, para aparecer na tela de ordens do ERP.
           </p>
-          <UnderlineField label="Buscar cliente" value={clientQ} onChange={setClientQ} placeholder="Nome do cliente" />
-          <label className="block">
-            <span className="text-[11px] font-medium tracking-[0.08em] text-muted uppercase">Cliente</span>
-            <select
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-              required
-              className="mt-1 w-full border-0 border-b border-line bg-transparent py-2 text-[15px] text-ink"
-            >
-              <option value="">Selecione</option>
-              {(clients.data?.items || []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ClientSelect
+            label="Cliente"
+            value={clientId}
+            selectedName={clientName}
+            required
+            onChange={(id, client) => {
+              setClientId(id);
+              setClientName(client?.name || "");
+            }}
+          />
           <UnderlineField
             label="Equipamento"
             value={equipamento}

@@ -11,6 +11,7 @@ import { CloseTicketDialog } from "@/components/tickets/CloseTicketDialog";
 import { ReopenTicketDialog } from "@/components/tickets/ReopenTicketDialog";
 import { TimeEntryDialog } from "@/components/tickets/TimeEntryDialog";
 import { TicketImageGallery, TicketImagePicker } from "@/components/tickets/TicketImages";
+import { MarkdownContent } from "@/components/knowledge/MarkdownContent";
 import { ShareToChatDialog, type ShareToChatTarget } from "@/components/chat/ShareToChatDialog";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -414,7 +415,7 @@ export default function TicketDetailPage() {
                       <p className="text-muted">
                         {e.start_time || "—"} → {e.end_time || "—"}
                       </p>
-                      {e.comment ? <p className="mt-1 text-ink">{e.comment}</p> : null}
+                      {e.comment ? <MarkdownContent content={e.comment} className="mt-1" /> : null}
                       <TicketImageGallery images={e.images || []} />
                     </div>
                     <div className="flex shrink-0 items-start gap-2">

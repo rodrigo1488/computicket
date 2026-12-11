@@ -14,7 +14,7 @@ import { flask, type PageRes } from "@/lib/api";
 import { formatBRL } from "@/lib/format";
 import { useColFilters } from "@/lib/use-col-filters";
 
-type S = { id: number; name: string; description: string; hourly_rate: number };
+type S = { id: number; name: string; description: string; hourly_rate: number; is_additional?: boolean };
 
 export default function ServicosPage() {
   const qc = useQueryClient();
@@ -22,7 +22,7 @@ export default function ServicosPage() {
   const [page, setPage] = useState(1);
   const [edit, setEdit] = useState<S | null>(null);
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ name: "", description: "", hourly_rate: "" });
+  const [form, setForm] = useState({ name: "", description: "", hourly_rate: "", is_additional: false });
   const [formError, setFormError] = useState("");
   const [viewMode, setViewMode] = useViewMode("computicket.servicos.viewMode");
   const { colQuery, colFilters, onFiltersChange } = useColFilters();
@@ -42,6 +42,7 @@ export default function ServicosPage() {
         name: form.name.trim(),
         description: form.description,
         hourly_rate: Number(form.hourly_rate.replace(",", ".")) || 0,
+        is_additional: form.is_additional,
       };
       if (!payload.name) throw new Error("Nome é obrigatório");
       if (creating) return flask.post("/api/web/services", payload);
@@ -60,7 +61,12 @@ export default function ServicosPage() {
     <RowActions key={s.id}>
       <EditAction
         onClick={() => {
-          setForm({ name: s.name, description: s.description || "", hourly_rate: String(s.hourly_rate ?? "") });
+          setForm({
+            name: s.name,
+            description: s.description || "",
+            hourly_rate: String(s.hourly_rate ?? ""),
+            is_additional: Boolean(s.is_additional),
+          });
           setFormError("");
           setCreating(false);
           setEdit(s);
@@ -78,7 +84,7 @@ export default function ServicosPage() {
           <button
             type="button"
             onClick={() => {
-              setForm({ name: "", description: "", hourly_rate: "" });
+              setForm({ name: "", description: "", hourly_rate: "", is_additional: false });
               setFormError("");
               setCreating(true);
               setEdit(null);
@@ -99,10 +105,20 @@ export default function ServicosPage() {
           searchValue={q}
           onSearch={setQ}
           onFiltersChange={onFiltersChange}
-          columns={["Nome", "Descrição", "Valor hora", "Ações"]}
+          columns={["Nome", "Descrição", "Tipo", "Valor", "Ações"]}
           rows={(data?.items || []).map((s) => [
             s.name,
             s.description || "—",
+            <span
+              key={`type-${s.id}`}
+              className={
+                s.is_additional
+                  ? "inline-flex rounded-full bg-progress-bg px-2.5 py-0.5 text-xs font-medium text-brand"
+                  : "inline-flex rounded-full bg-wash px-2.5 py-0.5 text-xs font-medium text-muted"
+              }
+            >
+              {s.is_additional ? "Adicional" : "Padrão"}
+            </span>,
             formatBRL(s.hourly_rate),
             renderServiceActions(s),
           ])}
@@ -119,13 +135,26 @@ export default function ServicosPage() {
           keyExtractor={(s) => s.id}
           renderCard={(s) => (
             <EntityCard
-              headerLeft={<span className="text-xs font-semibold text-muted">#{s.id}</span>}
+              headerLeft={
+                <span className="flex items-center gap-2 text-xs font-semibold text-muted">
+                  <span>#{s.id}</span>
+                  <span
+                    className={
+                      s.is_additional
+                        ? "rounded-full bg-progress-bg px-2 py-0.5 text-[11px] font-medium text-brand"
+                        : "rounded-full bg-wash px-2 py-0.5 text-[11px] font-medium text-muted"
+                    }
+                  >
+                    {s.is_additional ? "Adicional" : "Padrão"}
+                  </span>
+                </span>
+              }
               actions={renderServiceActions(s)}
               title={s.name}
               subtitle={s.description || "Sem descrição"}
               footer={
                 <>
-                  <span>Valor hora</span>
+                  <span>{s.is_additional ? "Valor sugerido" : "Valor hora"}</span>
                   <span className="font-semibold text-ink">{formatBRL(s.hourly_rate)}</span>
                 </>
               }
@@ -157,11 +186,25 @@ export default function ServicosPage() {
             onChange={(v) => setForm((f) => ({ ...f, description: v }))}
           />
           <UnderlineField
-            label="Valor hora (R$)"
+            label={form.is_additional ? "Valor sugerido (R$)" : "Valor hora (R$)"}
             value={form.hourly_rate}
             onChange={(v) => setForm((f) => ({ ...f, hourly_rate: v }))}
             placeholder="0,00"
           />
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-canvas/50 p-3">
+            <input
+              type="checkbox"
+              checked={form.is_additional}
+              onChange={(e) => setForm((f) => ({ ...f, is_additional: e.target.checked }))}
+              className="mt-0.5 h-4 w-4 accent-brand"
+            />
+            <span className="text-sm">
+              <span className="block font-medium text-ink">Serviço adicional</span>
+              <span className="block text-xs text-muted">
+                Aparece como sugestão em Serviços adicionais e não é listado na abertura do ticket.
+              </span>
+            </span>
+          </label>
           {formError ? <p className="text-sm text-open">{formError}</p> : null}
           <PrimaryButton type="submit" disabled={save.isPending}>
             {save.isPending ? "Salvando…" : "Salvar"}

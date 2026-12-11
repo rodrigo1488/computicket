@@ -1,7 +1,10 @@
 from datetime import datetime, timedelta
 from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
+from reportlab.platypus import Paragraph
+from ..rich_text_utils import markdown_to_plain_text, markdown_to_reportlab
 from textwrap import wrap
 from datetime import datetime
 import os
@@ -20,6 +23,60 @@ import logging
 IMPRESSORA_PORTA = 9100
 service_provision_routes = Blueprint("service_provision_routes", __name__)
 PS_DOCUMENT_CONFLICT = "PS_DOCUMENT_CONFLICT:"
+
+
+def _draw_markdown_on_canvas(
+    c,
+    text,
+    x,
+    y,
+    max_width,
+    size=10,
+    leading=None,
+    min_y=None,
+    on_new_page=None,
+):
+    """Desenha texto Markdown formatado (bold, italic, listas, etc.) em um canvas ReportLab.
+
+    Retorna o novo Y após desenhar todo o bloco.
+    """
+    raw = str(text or "")
+    if not raw.strip():
+        return y
+    line_leading = leading if leading is not None else round(size * 1.35, 2)
+    style = ParagraphStyle(
+        "PSMarkdown",
+        fontName="Helvetica",
+        fontSize=size,
+        leading=line_leading,
+    )
+    for block in raw.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if not block.strip():
+            y -= max(4, line_leading * 0.45)
+            continue
+        xml = markdown_to_reportlab(block)
+        if not xml:
+            continue
+        para = Paragraph(xml, style)
+        _, h = para.wrap(max_width, 10000)
+        if min_y is not None and (y - h) < min_y:
+            if on_new_page is not None:
+                y = on_new_page()
+            else:
+                break
+        para.drawOn(c, x, y - h)
+        y -= h + 1.5
+    return y
+
+
+def _format_observation_line(comment: str) -> str:
+    """Adiciona marcador '• ' apenas quando o comentário já não começa com sintaxe de bloco Markdown."""
+    stripped = (comment or "").lstrip()
+    if stripped.startswith(("• ", "- ", "* ", "+ ", "# ", "## ", "### ", "> ")):
+        return comment
+    if len(stripped) > 2 and stripped[0].isdigit() and stripped[1:3] in (". ", ") "):
+        return comment
+    return f"• {comment}"
 
 
 def _ps_operation_marker(operation_key):
@@ -403,14 +460,15 @@ def generateServiceProvisionPDF(
         draw_line()
 
         draw_text("Descrição dos serviços:", bold=True)
-        # Primeiro dividir por quebras de linha, depois quebrar por largura
-        for paragraph in description_service.split('\n'):
-            if paragraph.strip():  # Só processar parágrafos não vazios
-                for line in wrap(paragraph, width=90):
-                    draw_text(line)
-            else:
-                # Parágrafo vazio - adicionar espaço
-                y -= 5
+        y = _draw_markdown_on_canvas(
+            c,
+            description_service,
+            20 * mm,
+            y,
+            width - 40 * mm,
+            size=10,
+            leading=13,
+        )
         draw_line()
 
         draw_text(f"Total: R$ {total}", bold=True, align='right')
@@ -667,7 +725,7 @@ def print_ps():
         observations = []
         for entry in time_entries:
             if entry.comment:
-                observations.append(f"• {entry.comment}")
+                observations.append(_format_observation_line(entry.comment))
         
         # Montar descrição completa com observações dos apontamentos
         # Montar descrição completa com observações dos apontamentos
@@ -1077,16 +1135,16 @@ def generateCombinedPSAndDeliveryReceipt(
         # Descrição do serviço
         draw_text("Descrição dos serviços:", 20 * mm, y_ps, size=9, bold=True)
         y_ps -= 12
-        # Primeiro dividir por quebras de linha, depois quebrar por largura
-        for paragraph in service_executed.split('\n'):
-            if paragraph.strip():  # Só processar parágrafos não vazios
-                for line in wrap(paragraph, width=80):
-                    draw_text(line, 20 * mm, y_ps, size=9)
-                    y_ps -= 10
-            else:
-                # Parágrafo vazio - adicionar espaço
-                y_ps -= 5
-        y_ps -= 10
+        y_ps = _draw_markdown_on_canvas(
+            c,
+            service_executed,
+            20 * mm,
+            y_ps,
+            width - 40 * mm,
+            size=9,
+            leading=11,
+        )
+        y_ps -= 8
         # Calcular total de produtos
         total_products = 0.0
 
@@ -1173,10 +1231,16 @@ def generateCombinedPSAndDeliveryReceipt(
         # Serviço executado
         draw_text("Serviço Executado:", 20 * mm, y_receipt, size=9, bold=True)
         y_receipt -= 12
-        for line in wrap(service_executed, width=80):
-            draw_text(line, 20 * mm, y_receipt, size=9)
-            y_receipt -= 10
-        y_receipt -= 10
+        y_receipt = _draw_markdown_on_canvas(
+            c,
+            service_executed,
+            20 * mm,
+            y_receipt,
+            width - 40 * mm,
+            size=9,
+            leading=11,
+        )
+        y_receipt -= 8
         draw_line(y_receipt, width - 40 * mm)
         y_receipt -= 10
 
@@ -1424,13 +1488,16 @@ def generateCombinedBillingOrderAndDeliveryReceipt(
 
         draw_text("Serviço Executado:", 20 * mm, y_receipt, size=8.5, bold=True)
         y_receipt -= 10
-        for paragraph in str(service_executed or "").split("\n"):
-            if paragraph.strip():
-                for line in wrap(paragraph.strip(), width=85):
-                    if y_receipt < 52 * mm:
-                        break
-                    draw_text(line, 20 * mm, y_receipt, size=8)
-                    y_receipt -= 9.5
+        y_receipt = _draw_markdown_on_canvas(
+            c,
+            service_executed,
+            20 * mm,
+            y_receipt,
+            width - 40 * mm,
+            size=8,
+            leading=10,
+            min_y=52 * mm,
+        )
         y_receipt -= 4
         draw_line(y_receipt, width - 40 * mm)
         y_receipt -= 10
@@ -1601,10 +1668,15 @@ def generateBillingOrderPDF(
         # Resumo do atendimento vinculado (informativo, mão de obra R$ 0,00)
         if service_executed and str(service_executed).strip():
             draw_text("Atendimento vinculado (mão de obra contemplada pelo contrato):", size=9, bold=True)
-            for paragraph in str(service_executed).split("\n"):
-                if paragraph.strip():
-                    for line in wrap(paragraph.strip(), width=92):
-                        draw_text(line, size=8.5, step=11)
+            y = _draw_markdown_on_canvas(
+                c,
+                service_executed,
+                margin,
+                y,
+                width - 2 * margin,
+                size=8.5,
+                leading=11,
+            )
             y -= 2 * mm
             draw_line()
 
@@ -1773,8 +1845,15 @@ def generateDeliveryReceipt(
         # Serviço executado (se fornecido)
         if service_executed:
             draw_text("Serviço Executado:", bold=True)
-            for line in wrap(service_executed, width=90):
-                draw_text(line)
+            y = _draw_markdown_on_canvas(
+                c,
+                service_executed,
+                20 * mm,
+                y,
+                width - 40 * mm,
+                size=10,
+                leading=13,
+            )
             draw_line()
 
         # Produtos usados
@@ -1970,7 +2049,7 @@ def printGenerateOrderService(
 
         p.text("DETALHES DO SERVIÇO:\n")
         p.text(f"Titulo:{title}\n")
-        p.text(safe_text(f"Descrição: {description_service}\n"))
+        p.text(safe_text(f"Descrição: {markdown_to_plain_text(description_service)}\n"))
         p.text("------------------------------------------------\n")
         p.text(f"Data de execução: {date_service}\n")
         p.text(f"Responsável: {responsible_name}\n")

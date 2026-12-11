@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { PageTitle } from "@/components/layout/AppShell";
 import { Modal } from "@/components/ui/Modal";
 import { PrimaryButton, UnderlineField } from "@/components/ui/UnderlineField";
+import { ClientSelect } from "@/components/ui/ClientSelect";
 import { flask, asItems, type PageRes } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/cn";
@@ -37,7 +38,6 @@ type CalEvent = {
   service_id?: number;
 };
 
-type Client = { id: number; name: string };
 type Service = { id: number; name: string };
 type UserRow = { id: number; name: string; status?: string };
 
@@ -112,7 +112,7 @@ export default function AgendaPage() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [when, setWhen] = useState(() => toDatetimeLocal(new Date()));
-  const [clientQ, setClientQ] = useState("");
+  const [clientName, setClientName] = useState("");
   const [clientId, setClientId] = useState("");
   const [userId, setUserId] = useState(user?.id ? String(user.id) : "");
   const [serviceId, setServiceId] = useState("");
@@ -135,14 +135,9 @@ export default function AgendaPage() {
       ),
   });
 
-  const clients = useQuery({
-    queryKey: ["clients", clientQ],
-    queryFn: () => flask.get<{ items: Client[] }>(`/api/web/clients?q=${encodeURIComponent(clientQ)}&per_page=30`),
-    enabled: open,
-  });
   const services = useQuery({
-    queryKey: ["services"],
-    queryFn: () => flask.get<PageRes<Service> | Service[]>("/api/web/services?per_page=200"),
+    queryKey: ["services", "regular"],
+    queryFn: () => flask.get<PageRes<Service> | Service[]>("/api/web/services?per_page=200&is_additional=false"),
     enabled: open,
   });
   const users = useQuery({
@@ -192,6 +187,7 @@ export default function AgendaPage() {
     setTitle("");
     setDescription("");
     setClientId("");
+    setClientName("");
     setServiceId("");
     setFormError("");
     setOpen(true);
@@ -208,6 +204,7 @@ export default function AgendaPage() {
     const uid = ev.user_id ?? ev.extendedProps?.user_id;
     const sid = ev.service_id ?? ev.extendedProps?.service_id;
     setClientId(cid ? String(cid) : "");
+    setClientName(ev.client_name || ev.extendedProps?.client_name || "");
     setUserId(uid ? String(uid) : user?.id ? String(user.id) : "");
     setServiceId(sid ? String(sid) : "");
     setFormError("");
@@ -542,22 +539,15 @@ export default function AgendaPage() {
         >
           <UnderlineField label="Título" value={title} onChange={setTitle} placeholder="Assunto do agendamento" />
           <UnderlineField label="Data e hora" value={when} onChange={setWhen} type="datetime-local" />
-          <UnderlineField label="Buscar cliente" value={clientQ} onChange={setClientQ} placeholder="Nome do cliente" />
-          <label className="block">
-            <span className="text-[11px] font-medium tracking-[0.08em] text-muted uppercase">Cliente</span>
-            <select
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-              className="mt-1 w-full border-0 border-b border-line bg-transparent py-2 text-[15px] text-ink"
-            >
-              <option value="">Selecione</option>
-              {(clients.data?.items || []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ClientSelect
+            label="Cliente"
+            value={clientId}
+            selectedName={clientName}
+            onChange={(id, client) => {
+              setClientId(id);
+              setClientName(client?.name || "");
+            }}
+          />
           <label className="block">
             <span className="text-[11px] font-medium tracking-[0.08em] text-muted uppercase">Técnico</span>
             <select

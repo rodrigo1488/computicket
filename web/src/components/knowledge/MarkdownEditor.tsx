@@ -34,6 +34,8 @@ type Props = {
   placeholder?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  compact?: boolean;
+  enableImageUpload?: boolean;
 };
 
 function ToggleToolButton({
@@ -85,19 +87,22 @@ export function MarkdownEditor({
   placeholder = "Escreva o conteúdo do artigo em Markdown...",
   disabled = false,
   ariaLabel = "Conteúdo do artigo em Markdown",
+  compact = false,
+  enableImageUpload = true,
 }: Props) {
   const [mode, setMode] = useState<ViewMode>("write");
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const minHeightPx = compact ? 150 : 320;
 
   const adjustHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.max(320, el.scrollHeight)}px`;
-  }, []);
+    el.style.height = `${Math.max(minHeightPx, el.scrollHeight)}px`;
+  }, [minHeightPx]);
 
   useEffect(() => {
     if (mode !== "preview") {
@@ -275,13 +280,15 @@ export function MarkdownEditor({
             >
               <Link2 className="h-4 w-4" />
             </ToggleToolButton>
-            <ToggleToolButton
-              title="Inserir imagem"
-              disabled={disabled || uploadingImage || mode === "preview"}
-              onClick={() => imageInputRef.current?.click()}
-            >
-              <ImagePlus className="h-4 w-4" />
-            </ToggleToolButton>
+            {enableImageUpload ? (
+              <ToggleToolButton
+                title="Inserir imagem"
+                disabled={disabled || uploadingImage || mode === "preview"}
+                onClick={() => imageInputRef.current?.click()}
+              >
+                <ImagePlus className="h-4 w-4" />
+              </ToggleToolButton>
+            ) : null}
           </ToolGroup>
         </div>
 
@@ -345,6 +352,7 @@ export function MarkdownEditor({
               }
             }}
             onPaste={(e) => {
+              if (!enableImageUpload) return;
               const items = Array.from(e.clipboardData?.items || []);
               const imgItem = items.find((item) => item.type.startsWith("image/"));
               if (imgItem) {
@@ -356,13 +364,16 @@ export function MarkdownEditor({
               }
             }}
             placeholder={placeholder}
-            rows={14}
-            className="min-h-[320px] w-full resize-y bg-transparent p-4 font-mono text-sm leading-relaxed text-ink placeholder:text-muted focus:outline-none"
+            rows={compact ? 6 : 14}
+            className={cn(
+              "w-full resize-y bg-transparent font-mono text-sm leading-relaxed text-ink placeholder:text-muted focus:outline-none",
+              compact ? "min-h-[150px] p-3" : "min-h-[320px] p-4",
+            )}
           />
         ) : null}
 
         {mode !== "write" ? (
-          <div className="min-h-[320px] overflow-y-auto bg-surface p-5">
+          <div className={cn("overflow-y-auto bg-surface", compact ? "min-h-[150px] p-3.5" : "min-h-[320px] p-5")}>
             <MarkdownContent
               content={value}
               fallback={<p className="text-sm italic text-muted">Nada para visualizar ainda…</p>}

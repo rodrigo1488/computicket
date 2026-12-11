@@ -20,7 +20,8 @@ def create_service():
 		name = request.form.get("name")
 		description = request.form.get("description")
 		hourly_rate = request.form.get("hourly_rate", type=float) or 0.0
-		s = Service(name=name, description=description, hourly_rate=hourly_rate)
+		is_additional = str(request.form.get("is_additional") or request.form.get("adicional") or "").lower() in {"1", "true", "on", "yes", "sim"}
+		s = Service(name=name, description=description, hourly_rate=hourly_rate, is_additional=is_additional)
 		db.session.add(s)
 		db.session.commit()
 		flash("Serviço criado.")
@@ -36,6 +37,8 @@ def edit_service(service_id: int):
 		s.name = request.form.get("name")
 		s.description = request.form.get("description")
 		s.hourly_rate = request.form.get("hourly_rate", type=float) or 0.0
+		if "is_additional" in request.form or "adicional" in request.form:
+			s.is_additional = str(request.form.get("is_additional") or request.form.get("adicional") or "").lower() in {"1", "true", "on", "yes", "sim"}
 		db.session.commit()
 		flash("Serviço atualizado.")
 		return redirect(url_for("services.list_services"))
