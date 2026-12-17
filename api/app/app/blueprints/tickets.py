@@ -3751,3 +3751,83 @@ def api_time_entry(ticket_id: int, entry_id: int):
 
 	db.session.commit()
 	return jsonify(_serialize_ticket_detail(ticket))
+
+
+@bp.route("/api/<int:ticket_id>/time-entries/ai", methods=["POST"])
+@login_required
+def api_time_entry_ai(ticket_id: int):
+	"""Gera rascunho de apontamento (comentário + horários) via Gemini a partir de relato ou áudio."""
+	from ..services.time_entry_ai import (
+		MAX_AUDIO_BYTES,
+		MIN_PROMPT_LEN,
+		TimeEntryAIConfigError,
+		TimeEntryAIGenerationError,
+		generate_time_entry_draft,
+		normalize_audio_mime,
+	)
+
+	ticket = Ticket.query.get_or_404(ticket_id)
+	if ticket.status in ("fechado", "cancelado") or _ticket_is_cancelled(ticket):
+		return jsonify({
+			"success": False,
+			"error": "Não é possível gerar apontamentos para tickets fechados ou cancelados.",
+		}), 400
+
+	data = request.get_json(silent=True) or {}
+	prompt = str(
+		(request.form.get("prompt") if request.form else None)
+		or data.get("prompt")
+		or ""
+	).strip()
+	mode_raw = str(
+		(request.form.get("mode") if request.form else None)
+		or data.get("mode")
+		or "add"
+	).strip().lower()
+	mode = "stop" if mode_raw == "stop" else "add"
+
+	audio_file = request.files.get("audio") if request.files else None
+	audio_bytes = None
+	audio_mime = None
+	if audio_file and (audio_file.filename or audio_file.mimetype):
+		audio_bytes = audio_file.read(MAX_AUDIO_BYTES + 1)
+		if len(audio_bytes) > MAX_AUDIO_BYTES:
+			return jsonify({
+				"success": False,
+				"error": "O áudio excede o limite de 15 MB.",
+			}), 400
+		if len(audio_bytes) == 0:
+			audio_bytes = None
+		else:
+			audio_mime = normalize_audio_mime(
+				getattr(audio_file, "mimetype", None) or getattr(audio_file, "content_type", None),
+				audio_file.filename,
+			)
+			if not audio_mime:
+				return jsonify({
+					"success": False,
+					"error": "Formato de áudio não suportado.",
+				}), 400
+
+	if not audio_bytes and len(prompt) < MIN_PROMPT_LEN:
+		return jsonify({
+			"success": False,
+			"error": f"Descreva o que foi executado com pelo menos {MIN_PROMPT_LEN} caracteres ou grave um áudio.",
+		}), 400
+
+	try:
+		draft = generate_time_entry_draft(
+			ticket,
+			prompt,
+			audio_bytes=audio_bytes,
+			audio_mime=audio_mime,
+			mode=mode,
+		)
+		return jsonify({"success": True, "data": draft})
+	except TimeEntryAIConfigError as exc:
+		return jsonify({"success": False, "error": str(exc)}), 503
+	except TimeEntryAIGenerationError as exc:
+		return jsonify({"success": False, "error": str(exc)}), 502
+	except Exception as exc:
+		current_app.logger.exception("Erro ao gerar apontamento com IA no ticket #%s", ticket_id)
+		return jsonify({"success": False, "error": f"Erro inesperado ao gerar apontamento: {exc}"}), 500

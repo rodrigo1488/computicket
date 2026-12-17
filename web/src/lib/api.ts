@@ -34,7 +34,11 @@ export function asItems<T>(data: T[] | { items?: T[] } | null | undefined): T[] 
 const _GENERIC_500 = /^internal server error$|^error 500$|^err_internal_server_error$/i;
 
 function _isAiGenerationPath(path: string): boolean {
-  return /\/budgets\/ai\b/.test(path) || /\/helpdesk\/api\/(?:conversations\/[^/]+\/)?ai\b/.test(path);
+  return (
+    /\/budgets\/ai\b/.test(path) ||
+    /\/helpdesk\/api\/(?:conversations\/[^/]+\/)?ai\b/.test(path) ||
+    /\/tickets\/api\/\d+\/time-entries\/ai\b/.test(path)
+  );
 }
 
 function _httpErrorMessage(

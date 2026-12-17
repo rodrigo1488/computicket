@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Check, Clock, Hand, MessageCircle, Pencil, Plus, Printer, RotateCcw, Share2, Trash2 } from "lucide-react";
+import { Ban, Check, Clock, Hand, MessageCircle, Pencil, Plus, Printer, RotateCcw, Share2, Sparkles, Trash2 } from "lucide-react";
 import { Link, useParams, useRouter } from "@/components/tabs/navigation";
 import { useTabTitle } from "@/components/tabs/hooks";
 import { useState } from "react";
@@ -27,6 +27,7 @@ export default function TicketDetailPage() {
   const { user } = useAuth();
   const [addonOpen, setAddonOpen] = useState(false);
   const [entryMode, setEntryMode] = useState<"stop" | "add" | "edit" | null>(null);
+  const [entryAiOpen, setEntryAiOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -208,6 +209,7 @@ export default function TicketDetailPage() {
               type="button"
               onClick={() => {
                 setEditingEntry(null);
+                setEntryAiOpen(false);
                 setEntryMode("stop");
               }}
               className="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-medium text-ink"
@@ -220,11 +222,26 @@ export default function TicketDetailPage() {
               type="button"
               onClick={() => {
                 setEditingEntry(null);
+                setEntryAiOpen(false);
                 setEntryMode("add");
               }}
               className="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-medium text-ink"
             >
               Incluir apontamento
+            </button>
+          ) : null}
+          {openTicket ? (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingEntry(null);
+                setEntryAiOpen(true);
+                setEntryMode(data.status === "em_andamento" && mine ? "stop" : "add");
+              }}
+              className="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-medium text-ink"
+            >
+              <Sparkles className="h-4 w-4 text-brand" />
+              Apontamento com IA
             </button>
           ) : null}
           {openTicket ? (
@@ -393,17 +410,32 @@ export default function TicketDetailPage() {
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-lg font-semibold">Apontamentos</h3>
               {openTicket ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingEntry(null);
-                    setEntryMode("add");
-                  }}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-inverse text-on-inverse"
-                  aria-label="Incluir apontamento"
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingEntry(null);
+                      setEntryAiOpen(true);
+                      setEntryMode(data.status === "em_andamento" && mine ? "stop" : "add");
+                    }}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line px-2.5 text-xs font-medium text-ink hover:bg-surface"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-brand" />
+                    Com IA
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingEntry(null);
+                      setEntryAiOpen(false);
+                      setEntryMode("add");
+                    }}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-inverse text-on-inverse"
+                    aria-label="Incluir apontamento"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
               ) : null}
             </div>
             <ul className="divide-y divide-line">
@@ -429,6 +461,7 @@ export default function TicketDetailPage() {
                             type="button"
                             onClick={() => {
                               setEditingEntry(e);
+                              setEntryAiOpen(false);
                               setEntryMode("edit");
                             }}
                             className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-ink hover:bg-surface"
@@ -565,11 +598,13 @@ export default function TicketDetailPage() {
         open={!!entryMode}
         onClose={() => {
           setEntryMode(null);
+          setEntryAiOpen(false);
           setEditingEntry(null);
         }}
         ticketId={id}
         mode={entryMode || "add"}
         entry={editingEntry}
+        initialAiOpen={entryAiOpen}
         onSaved={invalidate}
       />
       <CloseTicketDialog open={closeOpen} onClose={() => setCloseOpen(false)} ticket={data} onClosed={invalidate} />
