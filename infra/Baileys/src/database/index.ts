@@ -32,6 +32,7 @@ import Announcement from "../models/Announcement";
 import Chat from "../models/Chat";
 import ChatUser from "../models/ChatUser";
 import ChatMessage from "../models/ChatMessage";
+import ChatMessageRead from "../models/ChatMessageRead";
 import Invoices from "../models/Invoices";
 import Subscriptions from "../models/Subscriptions";
 import BaileysChats from "../models/BaileysChats";
@@ -114,6 +115,7 @@ const models = [
   Chat,
   ChatUser,
   ChatMessage,
+  ChatMessageRead,
   Invoices,
   Subscriptions,
   BaileysChats,

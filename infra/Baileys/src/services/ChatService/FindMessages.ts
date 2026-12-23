@@ -2,6 +2,7 @@ import AppError from "../../errors/AppError";
 import ChatMessage from "../../models/ChatMessage";
 import ChatUser from "../../models/ChatUser";
 import User from "../../models/User";
+import { attachReadsToMessages } from "./MarkChatMessagesReadService";
 
 import { sortBy } from "lodash";
 
@@ -61,6 +62,8 @@ const FindMessages = async ({
 
   // Se é a primeira página, reverter a ordem para mostrar mais antigas primeiro, mais recentes por último
   const sortedRecords = isFirstPage ? [...records].reverse() : records;
+
+  await attachReadsToMessages(sortedRecords);
 
   return {
     records: sortedRecords,

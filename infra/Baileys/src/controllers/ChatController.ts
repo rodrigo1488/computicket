@@ -15,6 +15,9 @@ import UnreadCountService from "../services/ChatService/UnreadCountService";
 import Chat from "../models/Chat";
 import ChatMessage from "../models/ChatMessage";
 import CreateMessageService from "../services/ChatService/CreateMessageService";
+import MarkChatMessagesReadService, {
+  attachReadsToMessages
+} from "../services/ChatService/MarkChatMessagesReadService";
 import User from "../models/User";
 import ChatUser from "../models/ChatUser";
 import { notifyComputicketInternalChat } from "../helpers/notifyComputicketInternalChat";
@@ -316,6 +319,7 @@ export const updateMessage = async (
 
   await message.update({ message: body, isEdited: true });
   await message.reload({ include: chatMessageIncludes });
+  await attachReadsToMessages([message]);
 
   const chat = await Chat.findByPk(chatId, { include: chatWithUsersInclude });
   if (chat) {
@@ -346,6 +350,7 @@ export const deleteMessage = async (
     await message.update({ isDeleted: true });
     await message.reload({ include: chatMessageIncludes });
   }
+  await attachReadsToMessages([message]);
 
   const chat = await Chat.findByPk(chatId, { include: chatWithUsersInclude });
   if (chat) {
@@ -362,18 +367,27 @@ export const checkAsRead = async (
   res: Response
 ): Promise<Response> => {
   const { companyId } = req.user;
-  const { userId } = req.body;
-  const { id } = req.params;
+  const authUserId = +req.user.id;
+  const requestedUserId = Number(req.body?.userId);
+  const readerId =
+    Number.isFinite(requestedUserId) && requestedUserId > 0
+      ? requestedUserId
+      : authUserId;
+  const chatId = +req.params.id;
 
-  const chatUser = await ChatUser.findOne({ where: { chatId: id, userId } });
-  await chatUser.update({ unreads: 0 });
+  await assertUserInChat(chatId, readerId);
 
-  const chat = await Chat.findByPk(id, {
+  const { messageIds, reader, readAt } = await MarkChatMessagesReadService({
+    chatId,
+    userId: readerId
+  });
+
+  const chat = await Chat.findByPk(chatId, {
     include: chatWithUsersInclude
   });
 
   const io = getIO();
-  io.to(`company-${companyId}-mainchannel`).emit(`company-${companyId}-chat-${id}`, {
+  io.to(`company-${companyId}-mainchannel`).emit(`company-${companyId}-chat-${chatId}`, {
     action: "update",
     chat
   });
@@ -382,6 +396,27 @@ export const checkAsRead = async (
     action: "update",
     chat
   });
+
+  if (messageIds.length > 0) {
+    const readPayload = {
+      action: "messages-read" as const,
+      chatId,
+      messageIds,
+      reader,
+      readAt,
+      chat
+    };
+    io.to(`company-${companyId}-mainchannel`).emit(
+      `company-${companyId}-chat-${chatId}`,
+      readPayload
+    );
+    (chat?.users || []).forEach(user => {
+      io.to(`user-${user.userId}`).emit(
+        `company-${companyId}-chat-user-${user.userId}`,
+        readPayload
+      );
+    });
+  }
 
   return res.json(chat);
 };

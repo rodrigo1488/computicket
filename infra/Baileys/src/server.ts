@@ -27,6 +27,7 @@ import {
   logWhatsAppShardConfig
 } from "./utils/whatsappShard";
 import { ensureTicketsAllowMultiplePerContact } from "./database/ensureTicketsContactUniqueDropped";
+import { ensureChatMessageReadsTable } from "./database/ensureChatMessageReadsTable";
 
 const listenPort = Number(process.env.PORT) || 4000;
 const listenHost =
@@ -40,6 +41,7 @@ const onListen = async () => {
   }
   logWhatsAppShardConfig();
   await ensureTicketsAllowMultiplePerContact();
+  await ensureChatMessageReadsTable();
   let companies: Company[] = [];
   try {
     companies = await Company.findAll();

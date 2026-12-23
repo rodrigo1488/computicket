@@ -7,10 +7,12 @@ import {
   PrimaryKey,
   AutoIncrement,
   BelongsTo,
+  HasMany,
   ForeignKey
 } from "sequelize-typescript";
 import User from "./User";
 import Chat from "./Chat";
+import ChatMessageRead from "./ChatMessageRead";
 
 @Table({ tableName: "ChatMessages" })
 class ChatMessage extends Model<ChatMessage> {
@@ -60,6 +62,9 @@ class ChatMessage extends Model<ChatMessage> {
 
   @BelongsTo(() => User)
   sender: User;
+
+  @HasMany(() => ChatMessageRead, "messageId")
+  reads: ChatMessageRead[];
 }
 
 export default ChatMessage;

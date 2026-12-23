@@ -22,6 +22,7 @@ import { useRouter, useSearchParams } from "@/components/tabs/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatedSingleEmoji, EmojiPickerPopover } from "@/components/chat/EmojiPickerPopover";
 import { ComposerContextBanner, MessageActions } from "@/components/chat/MessageActions";
+import { MessageReadStatus } from "@/components/chat/MessageReadStatus";
 import { WhatsAppFormattedText } from "@/components/helpdesk/WhatsAppFormattedText";
 import { SharedEntityCard } from "@/components/chat/SharedEntityCard";
 import { ShareToChatDialog, type ShareToChatTarget } from "@/components/chat/ShareToChatDialog";
@@ -31,6 +32,7 @@ import { audioRecorderErrorMessage, ComposerMicButton, ComposerRecordingBar, use
 import { ComposerTextarea } from "@/components/ui/ComposerTextarea";
 import { MediaViewer, type MediaViewerItem } from "@/components/media/MediaViewer";
 import { Modal } from "@/components/ui/Modal";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { findAnyDeskIds, openAnyDesk } from "@/lib/anydesk";
 import { cn } from "@/lib/cn";
@@ -49,11 +51,13 @@ import {
   internalChat,
   internalChatMediaSizeError,
   mergeInternalChat,
+  mergeMessageReads,
   publicInternalMediaUrl,
   isPlaceholderName,
   type InternalChat,
   type InternalChatColleague,
   type InternalChatMessage,
+  type InternalChatParticipant,
   type InternalChatTab,
 } from "@/lib/internal-chat";
 
@@ -64,6 +68,10 @@ type ChatEventPayload = {
   record?: InternalChat;
   id?: number | string;
   from?: { id?: number; name?: string };
+  chatId?: number | string;
+  messageIds?: Array<number | string>;
+  reader?: InternalChatParticipant;
+  readAt?: string | null;
 };
 
 type NudgeNotice = {
@@ -137,7 +145,13 @@ function mergeMessage(list: InternalChatMessage[] | undefined, incoming: Interna
   const idx = current.findIndex((item) => item.id === incoming.id);
   if (idx >= 0) {
     const copy = [...current];
-    copy[idx] = { ...copy[idx], ...incoming };
+    const prev = copy[idx];
+    const senderId = incoming.senderId ?? prev.senderId;
+    const reads =
+      prev.reads?.length || incoming.reads?.length
+        ? mergeMessageReads(prev.reads, incoming.reads, { senderId })
+        : incoming.reads ?? prev.reads;
+    copy[idx] = { ...prev, ...incoming, ...(reads ? { reads } : {}) };
     return copy;
   }
   return [...current, incoming];
@@ -325,21 +339,64 @@ export function InternalChatWorkspace() {
     }, 400);
   }, [qc]);
 
+  const markReadSentForMsgRef = useRef<Record<number, number>>({});
+
   const markRead = useMutation({
     mutationFn: (id: number) => internalChat.read(id),
-    onSuccess: (chat) => {
+    onSuccess: (chat, requestedChatId) => {
+      const targetId = Number(chat?.id || requestedChatId);
+      let participants: InternalChatParticipant[] | undefined;
       qc.setQueryData(["ic-list"], (prev: { records?: InternalChat[] } | undefined) => {
         if (!prev?.records) return prev;
         return {
           ...prev,
-          records: prev.records.map((row) =>
-            row.id === chat.id ? mergeInternalChat(row, { ...chat, unreads: 0 }) : row,
-          ),
+          records: prev.records.map((row) => {
+            if (row.id !== targetId) return row;
+            const merged = mergeInternalChat(row, { ...chat, id: targetId, unreads: 0 });
+            participants = merged.participants;
+            return merged;
+          }),
         };
       });
+      if (engineUserId && Number.isFinite(targetId) && targetId > 0) {
+        const nowIso = new Date().toISOString();
+        const selfParticipant =
+          (participants || []).find((p) => Number(p.id) === Number(engineUserId)) || {
+            id: engineUserId,
+          };
+        const addSelfRead = (items?: InternalChatMessage[]) =>
+          (items || []).map((msg) => {
+            if (msg.isDeleted || msg.mine || Number(msg.senderId) === Number(engineUserId)) {
+              return msg;
+            }
+            const already = (msg.reads || []).some(
+              (r) => Number(r.user?.id) === Number(engineUserId),
+            );
+            if (already) return msg;
+            return {
+              ...msg,
+              reads: mergeMessageReads(
+                msg.reads,
+                [{ user: selfParticipant, readAt: nowIso }],
+                { senderId: msg.senderId, participants },
+              ),
+            };
+          });
+        qc.setQueryData(
+          ["ic-messages", targetId],
+          (prev: { records?: InternalChatMessage[] } | undefined) =>
+            prev?.records ? { ...prev, records: addSelfRead(prev.records) } : prev,
+        );
+        if (activeIdRef.current === targetId) {
+          setOlderMessages((prev) => (prev.length > 0 ? addSelfRead(prev) : prev));
+        }
+      }
       void qc.invalidateQueries({ queryKey: ["internal-chat-nav-badge"] });
     },
   });
+
+  const markReadRef = useRef(markRead);
+  markReadRef.current = markRead;
 
   const nudge = useMutation({
     mutationFn: (id: number) => internalChat.nudge(id),
@@ -356,11 +413,55 @@ export function InternalChatWorkspace() {
     onError: (e: Error) => setError(e.message),
   });
 
-  useEffect(() => {
+  const syncVisibleRead = useCallback(() => {
     if (!activeId) return;
-    markRead.mutate(activeId);
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+
+    let maxUnseenMsgId = 0;
+    if (engineUserId) {
+      for (const m of thread) {
+        if (!m?.id || m.isDeleted || m.mine || Number(m.senderId) === Number(engineUserId)) {
+          continue;
+        }
+        const seenByMe = (m.reads || []).some(
+          (r) => Number(r.user?.id) === Number(engineUserId),
+        );
+        if (!seenByMe && m.id > maxUnseenMsgId) {
+          maxUnseenMsgId = m.id;
+        }
+      }
+    }
+
+    const hasChatUnreads = (current?.unreads || 0) > 0;
+    const prevSent = markReadSentForMsgRef.current[activeId];
+
+    if (maxUnseenMsgId > 0 && maxUnseenMsgId > (prevSent || 0)) {
+      markReadSentForMsgRef.current[activeId] = maxUnseenMsgId;
+      markRead.mutate(activeId);
+    } else if (hasChatUnreads || prevSent === undefined) {
+      markReadSentForMsgRef.current[activeId] = Math.max(prevSent || 0, maxUnseenMsgId);
+      markRead.mutate(activeId);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId]);
+  }, [activeId, current?.unreads, engineUserId, thread]);
+
+  useEffect(() => {
+    syncVisibleRead();
+  }, [syncVisibleRead]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        syncVisibleRead();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [syncVisibleRead]);
 
   useEffect(() => {
     if (!nudgeLockedUntil) return;
@@ -533,6 +634,42 @@ export function InternalChatWorkspace() {
       const incoming = payload?.newMessage;
       const chat = chatFromEvent(payload);
       const openId = activeIdRef.current;
+      if (payload?.action === "messages-read") {
+        const targetChatId = Number(payload.chatId ?? chat?.id);
+        const ids = new Set(
+          (payload.messageIds || [])
+            .map((v) => Number(v))
+            .filter((v) => Number.isFinite(v) && v > 0),
+        );
+        const reader = payload.reader;
+        if (Number.isFinite(targetChatId) && targetChatId > 0 && ids.size > 0 && reader?.id) {
+          const readAt = payload.readAt || new Date().toISOString();
+          const cachedList = qc.getQueryData<{ records?: InternalChat[] }>(["ic-list"]);
+          const cachedChat = cachedList?.records?.find((c) => Number(c.id) === targetChatId);
+          const participants = cachedChat?.participants || chat?.participants;
+          const applyReads = (items?: InternalChatMessage[]) =>
+            (items || []).map((msg) => {
+              if (!ids.has(Number(msg.id))) return msg;
+              return {
+                ...msg,
+                reads: mergeMessageReads(
+                  msg.reads,
+                  [{ user: reader, readAt }],
+                  { senderId: msg.senderId, participants },
+                ),
+              };
+            });
+          qc.setQueryData(
+            ["ic-messages", targetChatId],
+            (prev: { records?: InternalChatMessage[] } | undefined) =>
+              prev?.records ? { ...prev, records: applyReads(prev.records) } : prev,
+          );
+          if (openId === targetChatId) {
+            setOlderMessages((prev) => (prev.length > 0 ? applyReads(prev) : prev));
+          }
+        }
+        return;
+      }
       if (payload?.action === "delete" && payload.id != null) {
         const deletedId = Number(payload.id);
         qc.setQueryData(["ic-list"], (prev: { records?: InternalChat[] } | undefined) => {
@@ -558,8 +695,12 @@ export function InternalChatWorkspace() {
             ...prev,
             records: mergeMessage(prev?.records, normalized),
           }));
-          if (document.visibilityState === "visible") {
-            void internalChat.read(openId).catch(() => undefined);
+          if (!normalized.mine && document.visibilityState === "visible") {
+            markReadSentForMsgRef.current[openId] = Math.max(
+              markReadSentForMsgRef.current[openId] || 0,
+              Number(normalized.id) || 0,
+            );
+            markReadRef.current.mutate(openId);
           }
         }
         if (chat) {
@@ -635,6 +776,7 @@ export function InternalChatWorkspace() {
   const threadNudges = nudgeNotices.filter((item) => item.chatId === activeId);
 
   return (
+    <TooltipProvider delayDuration={150}>
     <div
       className="relative flex h-0 min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       onDragOver={(e) => {
@@ -1049,10 +1191,25 @@ export function InternalChatWorkspace() {
                                 ) : null}
                               </>
                             )}
-                            <p className={cn("mt-1 text-right text-[10px]", mine ? "text-white/70" : "text-muted")}>
-                              {formatMessageTime(m.createdAt)}
-                              {m.isEdited && !m.isDeleted ? " · editada" : ""}
-                            </p>
+                            <div
+                              className={cn(
+                                "mt-1 flex items-center justify-end gap-1.5 text-[10px]",
+                                mine ? "text-white/70" : "text-muted",
+                              )}
+                            >
+                              <span>
+                                {formatMessageTime(m.createdAt)}
+                                {m.isEdited && !m.isDeleted ? " · editada" : ""}
+                              </span>
+                              <MessageReadStatus
+                                isGroup={current.isGroup}
+                                mine={mine}
+                                isDeleted={m.isDeleted}
+                                senderId={m.senderId}
+                                reads={m.reads}
+                                participants={current.participants}
+                              />
+                            </div>
                           </div>
                         </div>
                       );
@@ -1297,6 +1454,7 @@ export function InternalChatWorkspace() {
         }}
       />
     </div>
+    </TooltipProvider>
   );
 }
 

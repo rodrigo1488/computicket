@@ -6,7 +6,7 @@ import os
 from urllib.parse import urlparse
 
 import requests
-from flask import Blueprint, Response, current_app, has_app_context, jsonify, request
+from flask import Blueprint, Response, current_app, g, has_app_context, has_request_context, jsonify, request
 from flask_login import current_user, login_required
 
 from ..avatar import avatar_public_url
@@ -116,15 +116,48 @@ def _is_placeholder_name(name: str | None) -> bool:
     return not raw or raw.casefold() in {"colaborador", "conversa"}
 
 
+def _computicket_user_for_engine_id(engine_user_id: int | None) -> User | None:
+    if not engine_user_id or not has_app_context():
+        return None
+    if has_request_context():
+        cache: dict[int, User | None] | None = getattr(g, "_ic_engine_user_cache", None)
+        if cache is None:
+            cache = {}
+            g._ic_engine_user_cache = cache
+        if engine_user_id in cache:
+            return cache[engine_user_id]
+        mapping = HelpDeskAgentMap.query.filter_by(engine_user_id=engine_user_id).first()
+        user = getattr(mapping, "user", None) if mapping else None
+        cache[engine_user_id] = user
+        return user
+    mapping = HelpDeskAgentMap.query.filter_by(engine_user_id=engine_user_id).first()
+    return getattr(mapping, "user", None) if mapping else None
+
+
+def _prewarm_engine_users(engine_user_ids: set[int]) -> None:
+    if not engine_user_ids or not has_app_context() or not has_request_context():
+        return
+    cache: dict[int, User | None] | None = getattr(g, "_ic_engine_user_cache", None)
+    if cache is None:
+        cache = {}
+        g._ic_engine_user_cache = cache
+    missing = [uid for uid in engine_user_ids if uid > 0 and uid not in cache]
+    if not missing:
+        return
+    mappings = HelpDeskAgentMap.query.filter(HelpDeskAgentMap.engine_user_id.in_(missing)).all()
+    found: dict[int, User | None] = {}
+    for mapping in mappings:
+        found[mapping.engine_user_id] = getattr(mapping, "user", None)
+    for uid in missing:
+        cache[uid] = found.get(uid)
+
+
 def _name_from_engine_user(engine_user_id: int | None, payload_name: str | None = None) -> str | None:
     raw = (payload_name or "").strip()
     if raw and not _is_placeholder_name(raw):
         return raw
-    if not engine_user_id or not has_app_context():
-        return raw or None
-    mapping = HelpDeskAgentMap.query.filter_by(engine_user_id=engine_user_id).first()
-    user = getattr(mapping, "user", None) if mapping else None
-    looked_up = (getattr(user, "name", None) or "").strip()
+    user = _computicket_user_for_engine_id(engine_user_id)
+    looked_up = (getattr(user, "name", None) or "").strip() if user else ""
     return looked_up or raw or None
 
 
@@ -133,10 +166,7 @@ def _avatar_from_engine_user(engine_user_id: int | None, payload_avatar: str | N
     rewritten = _rewrite_media_url(payload_avatar if isinstance(payload_avatar, str) else None)
     if rewritten:
         return rewritten
-    if not engine_user_id or not has_app_context():
-        return None
-    mapping = HelpDeskAgentMap.query.filter_by(engine_user_id=engine_user_id).first()
-    user = getattr(mapping, "user", None) if mapping else None
+    user = _computicket_user_for_engine_id(engine_user_id)
     if not user:
         return None
     return avatar_public_url(user)
@@ -211,6 +241,40 @@ def _normalize_quoted(quoted: dict | None, engine_user_id: int) -> dict | None:
     }
 
 
+def _normalize_message_reads(raw_reads, sender_id: int | None = None) -> list[dict]:
+    if not isinstance(raw_reads, list):
+        return []
+    by_uid: dict[int, tuple[str, dict | None, str | None]] = {}
+    for row in raw_reads:
+        if not isinstance(row, dict):
+            continue
+        user_dict = row.get("user") if isinstance(row.get("user"), dict) else None
+        uid = _as_int(user_dict.get("id") if user_dict else None) or _as_int(row.get("userId"))
+        if not uid:
+            continue
+        if sender_id and uid == sender_id:
+            continue
+        raw_read_at = row.get("readAt") or row.get("createdAt")
+        read_at = str(raw_read_at).strip() if raw_read_at else None
+        sort_key = read_at or ""
+        prev = by_uid.get(uid)
+        if prev is None or sort_key >= prev[0]:
+            by_uid[uid] = (sort_key, user_dict, read_at)
+
+    ordered = sorted(
+        by_uid.items(),
+        key=lambda item: (item[1][0], item[0]),
+        reverse=True,
+    )
+    return [
+        {
+            "user": _participant(user_dict, uid),
+            "readAt": read_at,
+        }
+        for uid, (_, user_dict, read_at) in ordered
+    ]
+
+
 def _normalize_message(message: dict, engine_user_id: int) -> dict:
     sender = message.get("sender") if isinstance(message.get("sender"), dict) else {}
     sender_id = _as_int(message.get("senderId")) or _as_int(sender.get("id"))
@@ -223,13 +287,14 @@ def _normalize_message(message: dict, engine_user_id: int) -> dict:
         "sender": _participant(sender, sender_id),
         "message": message.get("message") or "",
         "mediaPath": media_path or None,
-        "mediaName": message.get("mediaName") or None,
+        "mediaName": media_path and (message.get("mediaName") or None) or (message.get("mediaName") or None),
         "mediaUrl": media_url,
         "mine": sender_id == engine_user_id,
         "isDeleted": bool(message.get("isDeleted")),
         "isEdited": bool(message.get("isEdited")),
         "quotedMsgId": message.get("quotedMsgId"),
         "quotedMsg": _normalize_quoted(message.get("quotedMsg"), engine_user_id),
+        "reads": _normalize_message_reads(message.get("reads"), sender_id),
         "createdAt": message.get("createdAt"),
         "updatedAt": message.get("updatedAt"),
     }
@@ -469,6 +534,20 @@ def list_messages(chat_id: int):
         page = request.args.get("pageNumber") or "1"
         data = agent_request("GET", f"/chats/{chat_id}/messages", params={"pageNumber": page}) or {}
         records = data.get("records") if isinstance(data, dict) else []
+        uids: set[int] = set()
+        for row in records or []:
+            if not isinstance(row, dict):
+                continue
+            sid = _as_int(row.get("senderId")) or _as_int((row.get("sender") or {}).get("id") if isinstance(row.get("sender"), dict) else None)
+            if sid:
+                uids.add(sid)
+            for r in row.get("reads") or []:
+                if isinstance(r, dict):
+                    ru = r.get("user") if isinstance(r.get("user"), dict) else {}
+                    rid = _as_int(ru.get("id")) or _as_int(r.get("userId"))
+                    if rid:
+                        uids.add(rid)
+        _prewarm_engine_users(uids)
         normalized = [
             _normalize_message(row, session.engine_user_id)
             for row in (records or [])

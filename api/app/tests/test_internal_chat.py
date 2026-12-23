@@ -101,3 +101,50 @@ class InternalChatNormalizeTest(unittest.TestCase):
 		)
 		self.assertNotEqual((msg.get("sender") or {}).get("name"), "Colaborador")
 		self.assertEqual(msg["sender"]["id"], 9)
+		self.assertEqual(msg["reads"], [])
+
+	def test_message_reads_orders_most_recent_first_and_excludes_sender(self):
+		msg = _normalize_message(
+			{
+				"id": 22,
+				"chatId": 4,
+				"senderId": 1,
+				"message": "Pessoal, viram?",
+				"reads": [
+					{
+						"userId": 1,
+						"readAt": "2026-12-29T13:15:00.000Z",
+						"user": {"id": 1, "name": "Autor"},
+					},
+					{
+						"userId": 2,
+						"readAt": "2026-12-29T13:10:00.000Z",
+						"user": {"id": 2, "name": "Bruno", "avatar": "avatars/bruno.png"},
+					},
+					{
+						"userId": 4,
+						"readAt": "2026-12-29T13:14:00.000Z",
+						"user": {"id": 4, "name": "Daniela"},
+					},
+					{
+						"userId": 3,
+						"readAt": "2026-12-29T13:12:00.000Z",
+						"user": {"id": 3, "name": "Carla"},
+					},
+					{
+						"userId": 2,
+						"readAt": "2026-12-29T13:09:00.000Z",
+						"user": {"id": 2, "name": "Bruno"},
+					},
+				],
+			},
+			engine_user_id=1,
+		)
+		self.assertEqual([r["user"]["id"] for r in msg["reads"]], [4, 3, 2])
+		self.assertEqual([r["user"]["name"] for r in msg["reads"]], ["Daniela", "Carla", "Bruno"])
+		self.assertEqual(
+			msg["reads"][2]["user"]["avatar"],
+			"/flask/internal-chat/api/media/avatars/bruno.png",
+		)
+		self.assertEqual(msg["reads"][2]["readAt"], "2026-12-29T13:10:00.000Z")
+

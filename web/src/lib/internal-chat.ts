@@ -1,4 +1,4 @@
-import { flask } from "@/lib/api";
+import { flask } from "./api.ts";
 
 export type InternalChatTab = "dm" | "group";
 
@@ -6,6 +6,11 @@ export type InternalChatParticipant = {
   id?: number | null;
   name?: string;
   avatar?: string | null;
+};
+
+export type InternalChatMessageRead = {
+  user: InternalChatParticipant;
+  readAt?: string | null;
 };
 
 export type InternalChat = {
@@ -37,6 +42,7 @@ export type InternalChatMessage = {
   isEdited?: boolean;
   quotedMsgId?: number | null;
   quotedMsg?: InternalChatMessage | null;
+  reads?: InternalChatMessageRead[];
   createdAt?: string | null;
   updatedAt?: string | null;
 };
@@ -93,6 +99,55 @@ export function chatDisplayName(chat?: InternalChat | null): string {
   const title = chat.title?.trim();
   if (title && !isPlaceholderName(title)) return title;
   return "Conversa";
+}
+
+export function mergeMessageReads(
+  existing: InternalChatMessageRead[] | undefined,
+  incoming: InternalChatMessageRead[] | undefined,
+  opts?: {
+    senderId?: number | null;
+    participants?: InternalChatParticipant[];
+  },
+): InternalChatMessageRead[] {
+  const byId = new Map<number, InternalChatMessageRead>();
+  const senderId = opts?.senderId ?? null;
+  const participants = opts?.participants || [];
+
+  const enrichUser = (u?: InternalChatParticipant | null): InternalChatParticipant | null => {
+    const uid = u?.id != null ? Number(u.id) : NaN;
+    if (!Number.isFinite(uid) || uid <= 0) return null;
+    if (senderId != null && uid === Number(senderId)) return null;
+    const fromChat = participants.find((p) => p.id != null && Number(p.id) === uid);
+    const merged = mergeParticipant(fromChat, { ...u, id: uid }) || { ...u, id: uid };
+    return {
+      id: uid,
+      name: merged.name,
+      avatar: publicInternalMediaUrl(merged.avatar) || merged.avatar || null,
+    };
+  };
+
+  for (const item of [...(existing || []), ...(incoming || [])]) {
+    const user = enrichUser(item?.user);
+    if (!user?.id) continue;
+    const prev = byId.get(user.id);
+    if (!prev) {
+      byId.set(user.id, { user, readAt: item.readAt ?? null });
+      continue;
+    }
+    const prevTime = prev.readAt ? new Date(prev.readAt).getTime() : 0;
+    const nextTime = item.readAt ? new Date(item.readAt).getTime() : 0;
+    byId.set(user.id, {
+      user: mergeParticipant(prev.user, user) || user,
+      readAt: nextTime >= prevTime ? item.readAt ?? prev.readAt : prev.readAt,
+    });
+  }
+
+  return Array.from(byId.values()).sort((a, b) => {
+    const ta = a.readAt ? new Date(a.readAt).getTime() : 0;
+    const tb = b.readAt ? new Date(b.readAt).getTime() : 0;
+    if (tb !== ta) return tb - ta;
+    return (Number(b.user.id) || 0) - (Number(a.user.id) || 0);
+  });
 }
 
 export function mergeParticipant(
