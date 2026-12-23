@@ -5,6 +5,7 @@ from flask_login import login_required
 from sqlalchemy import func, and_, or_
 from datetime import datetime, date, timedelta
 from ..models import Ticket, TimeEntry, Client, User, ServiceOrder, HelpDeskTicketLink, HelpDeskRating
+from ..query_filters import exclude_routine_finalized_tickets
 from ..timezone_utils import brasilia_to_utc, get_brasilia_now, utc_to_brasilia
 
 bp = Blueprint("dashboard", __name__)
@@ -402,17 +403,22 @@ def get_helpdesk_dashboard_data():
 
 def get_dashboard_data():
     """Função auxiliar para obter dados do dashboard"""
-    # Contagens de tickets por status
+    # Contagens de tickets por status (exclui finalizados com serviço principal rotineiro)
     status_counts = (
-        Ticket.query.with_entities(Ticket.status, func.count(Ticket.id))
+        exclude_routine_finalized_tickets(Ticket.query)
+        .with_entities(Ticket.status, func.count(Ticket.id))
         .group_by(Ticket.status)
         .all()
     )
     status_counts = {status: count for status, count in status_counts}
 
-    # Horas por usuário
+    # Horas por usuário (exclui tickets cancelados e finalizados com serviço rotineiro)
     hours_by_user = (
-        TimeEntry.query.with_entities(TimeEntry.user_id, func.sum(TimeEntry.hours))
+        exclude_routine_finalized_tickets(
+            TimeEntry.query.join(Ticket, TimeEntry.ticket_id == Ticket.id)
+            .filter(Ticket.status != 'cancelado')
+        )
+        .with_entities(TimeEntry.user_id, func.sum(TimeEntry.hours))
         .group_by(TimeEntry.user_id)
         .all()
     )
@@ -421,7 +427,8 @@ def get_dashboard_data():
 
     # Tickets por cliente
     tickets_by_client = (
-        Ticket.query.with_entities(Ticket.client_id, func.count(Ticket.id))
+        exclude_routine_finalized_tickets(Ticket.query)
+        .with_entities(Ticket.client_id, func.count(Ticket.id))
         .group_by(Ticket.client_id)
         .all()
     )
@@ -435,7 +442,8 @@ def get_dashboard_data():
     counts_by_user = defaultdict(int)
 
     technicians_this_month = (
-        Ticket.query.with_entities(
+        exclude_routine_finalized_tickets(Ticket.query)
+        .with_entities(
             Ticket.assigned_to_id,
             func.count(Ticket.id).label('tickets_count')
         )
@@ -590,7 +598,7 @@ def get_dashboard_data():
     fim_dia = brasilia_now.replace(hour=23, minute=59, second=59, microsecond=999999)
     
     # Tickets fechados hoje
-    tickets_hoje_count = Ticket.query.filter(
+    tickets_hoje_count = exclude_routine_finalized_tickets(Ticket.query).filter(
         and_(
             Ticket.status == 'fechado',
             Ticket.closed_at >= inicio_dia,
@@ -599,7 +607,7 @@ def get_dashboard_data():
     ).count()
 
     # Faturamento do dia - Tickets fechados
-    faturamento_tickets_hoje = Ticket.query.with_entities(func.sum(Ticket.total_cost)).filter(
+    faturamento_tickets_hoje = exclude_routine_finalized_tickets(Ticket.query).with_entities(func.sum(Ticket.total_cost)).filter(
         and_(
             Ticket.status == 'fechado',
             Ticket.closed_at >= inicio_dia,
@@ -620,7 +628,7 @@ def get_dashboard_data():
     faturamento_hoje = faturamento_tickets_hoje + faturamento_os_hoje
 
     # Tickets finalizados no mês atual
-    tickets_mes_count = Ticket.query.filter(
+    tickets_mes_count = exclude_routine_finalized_tickets(Ticket.query).filter(
         and_(
             Ticket.status == 'fechado',
             Ticket.closed_at >= current_month
@@ -635,7 +643,8 @@ def get_dashboard_data():
 
     # Atendimentos (tickets fechados) dia a dia no mês atual
     closed_by_day = (
-        Ticket.query.with_entities(
+        exclude_routine_finalized_tickets(Ticket.query)
+        .with_entities(
             func.date(Ticket.closed_at).label("day"),
             func.count(Ticket.id).label("count"),
         )
@@ -762,7 +771,7 @@ def api_tickets_dia():
 		fim_dia = hoje.replace(hour=23, minute=59, second=59, microsecond=999999)
 		
 		# Buscar tickets fechados hoje
-		tickets_hoje = Ticket.query.filter(
+		tickets_hoje = exclude_routine_finalized_tickets(Ticket.query).filter(
 			and_(
 				Ticket.status == 'fechado',
 				Ticket.closed_at >= inicio_dia,
@@ -845,7 +854,7 @@ def api_faturamento_dia():
 		fim_dia = hoje.replace(hour=23, minute=59, second=59, microsecond=999999)
 		
 		# Buscar tickets fechados hoje com faturamento
-		tickets_hoje = Ticket.query.filter(
+		tickets_hoje = exclude_routine_finalized_tickets(Ticket.query).filter(
 			and_(
 				Ticket.status == 'fechado',
 				Ticket.closed_at >= inicio_dia,
@@ -1152,7 +1161,7 @@ def api_tickets_mes():
 		current_month = brasilia_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 		
 		# Buscar tickets finalizados no mês atual
-		tickets_mes = Ticket.query.filter(
+		tickets_mes = exclude_routine_finalized_tickets(Ticket.query).filter(
 			and_(
 				Ticket.status == 'fechado',
 				Ticket.closed_at >= current_month
@@ -1319,7 +1328,7 @@ def api_tickets_fechados():
 	"""API endpoint para obter tickets fechados"""
 	try:
 		# Buscar tickets fechados
-		tickets_fechados = Ticket.query.filter(Ticket.status == 'fechado').all()
+		tickets_fechados = exclude_routine_finalized_tickets(Ticket.query).filter(Ticket.status == 'fechado').all()
 		
 		# Agrupar por usuário
 		tickets_por_usuario = {}
@@ -1408,21 +1417,25 @@ def api_total_horas():
 		for user in users:
 			# Buscar horas do usuário
 			user_hours = (
-				TimeEntry.query.with_entities(func.sum(TimeEntry.hours))
-				.join(Ticket, TimeEntry.ticket_id == Ticket.id)
-				.filter(
-					TimeEntry.user_id == user.id,
-					Ticket.status != 'cancelado'
+				exclude_routine_finalized_tickets(
+					TimeEntry.query.with_entities(func.sum(TimeEntry.hours))
+					.join(Ticket, TimeEntry.ticket_id == Ticket.id)
+					.filter(
+						TimeEntry.user_id == user.id,
+						Ticket.status != 'cancelado'
+					)
 				)
 				.scalar() or 0
 			)
 			
 			# Contar apontamentos
 			entries_count = (
-				TimeEntry.query.join(Ticket, TimeEntry.ticket_id == Ticket.id)
-				.filter(
-					TimeEntry.user_id == user.id,
-					Ticket.status != 'cancelado'
+				exclude_routine_finalized_tickets(
+					TimeEntry.query.join(Ticket, TimeEntry.ticket_id == Ticket.id)
+					.filter(
+						TimeEntry.user_id == user.id,
+						Ticket.status != 'cancelado'
+					)
 				)
 				.count()
 			)

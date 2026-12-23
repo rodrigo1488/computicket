@@ -262,3 +262,21 @@ def filter_query(query, columns: dict):
 		else:
 			query = query.filter(cast(col, String).ilike(f"%{val}%"))
 	return query
+
+
+def non_routine_finalized_filter():
+	"""Expressão SQLAlchemy que exclui tickets finalizados cujo serviço principal é rotineiro."""
+	from sqlalchemy import and_, not_
+	from .models import Service, Ticket
+
+	return not_(
+		and_(
+			Ticket.status == "fechado",
+			Ticket.service.has(Service.is_routine.is_(True)),
+		)
+	)
+
+
+def exclude_routine_finalized_tickets(query):
+	"""Exclui tickets finalizados cujo serviço principal está marcado como rotineiro (is_routine=True)."""
+	return query.filter(non_routine_finalized_filter())

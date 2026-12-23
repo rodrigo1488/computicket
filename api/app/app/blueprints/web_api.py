@@ -486,6 +486,7 @@ def _service_json(s: Service):
 		"description": s.description or "",
 		"hourly_rate": float(s.hourly_rate or 0),
 		"is_additional": bool(getattr(s, "is_additional", False)),
+		"is_routine": bool(getattr(s, "is_routine", False)),
 	}
 
 
@@ -502,6 +503,16 @@ def services():
 		query = query.filter(Service.is_additional.is_(True))
 	elif is_additional_filter is False:
 		query = query.filter((Service.is_additional.is_(False)) | (Service.is_additional.is_(None)))
+	is_routine_param = request.args.get("is_routine")
+	if is_routine_param is None:
+		is_routine_param = request.args.get("rotineiro")
+	if is_routine_param is None:
+		is_routine_param = request.args.get("nao_contabiliza")
+	is_routine_filter = _parse_bool_flag(is_routine_param)
+	if is_routine_filter is True:
+		query = query.filter(Service.is_routine.is_(True))
+	elif is_routine_filter is False:
+		query = query.filter((Service.is_routine.is_(False)) | (Service.is_routine.is_(None)))
 	if q:
 		like = f"%{q}%"
 		query = query.filter((Service.name.ilike(like)) | (Service.description.ilike(like)))
@@ -532,11 +543,16 @@ def create_service_json():
 	if Service.query.filter_by(name=name).first():
 		return jsonify({"error": "Já existe um serviço com esse nome."}), 400
 	raw_additional = data.get("is_additional") if "is_additional" in data else data.get("adicional")
+	raw_routine = next(
+		(data[k] for k in ("is_routine", "rotineiro", "nao_contabiliza") if k in data),
+		None,
+	)
 	s = Service(
 		name=name,
 		description=(data.get("description") or "").strip(),
 		hourly_rate=float(data.get("hourly_rate") or 0),
 		is_additional=bool(_parse_bool_flag(raw_additional)),
+		is_routine=bool(_parse_bool_flag(raw_routine)),
 	)
 	db.session.add(s)
 	db.session.commit()
@@ -570,6 +586,14 @@ def service_item(service_id: int):
 		parsed = _parse_bool_flag(raw_additional)
 		if parsed is not None:
 			s.is_additional = parsed
+	if any(k in data for k in ("is_routine", "rotineiro", "nao_contabiliza")):
+		raw_routine = next(
+			(data[k] for k in ("is_routine", "rotineiro", "nao_contabiliza") if k in data),
+			None,
+		)
+		parsed_routine = _parse_bool_flag(raw_routine)
+		if parsed_routine is not None:
+			s.is_routine = parsed_routine
 	db.session.commit()
 	return jsonify(_service_json(s))
 
@@ -850,9 +874,11 @@ def reports():
 		request.environ["QUERY_STRING"] = urlencode(qs)
 		request.__dict__.pop("args", None)
 
-	ticket_q = Ticket.query.filter(Ticket.status != "cancelado")
+	from ..query_filters import exclude_routine_finalized_tickets
+
+	ticket_q = exclude_routine_finalized_tickets(Ticket.query.filter(Ticket.status != "cancelado"))
 	os_q = ServiceOrder.query
-	hours_q = (
+	hours_q = exclude_routine_finalized_tickets(
 		db.session.query(func.sum(TimeEntry.hours))
 		.select_from(TimeEntry)
 		.join(Ticket, TimeEntry.ticket_id == Ticket.id)

@@ -14,7 +14,14 @@ import { flask, type PageRes } from "@/lib/api";
 import { formatBRL } from "@/lib/format";
 import { useColFilters } from "@/lib/use-col-filters";
 
-type S = { id: number; name: string; description: string; hourly_rate: number; is_additional?: boolean };
+type S = {
+  id: number;
+  name: string;
+  description: string;
+  hourly_rate: number;
+  is_additional?: boolean;
+  is_routine?: boolean;
+};
 
 export default function ServicosPage() {
   const qc = useQueryClient();
@@ -22,7 +29,13 @@ export default function ServicosPage() {
   const [page, setPage] = useState(1);
   const [edit, setEdit] = useState<S | null>(null);
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ name: "", description: "", hourly_rate: "", is_additional: false });
+  const [form, setForm] = useState({
+    name: "",
+    description: "",
+    hourly_rate: "",
+    is_additional: false,
+    is_routine: false,
+  });
   const [formError, setFormError] = useState("");
   const [viewMode, setViewMode] = useViewMode("computicket.servicos.viewMode");
   const { colQuery, colFilters, onFiltersChange } = useColFilters();
@@ -43,6 +56,7 @@ export default function ServicosPage() {
         description: form.description,
         hourly_rate: Number(form.hourly_rate.replace(",", ".")) || 0,
         is_additional: form.is_additional,
+        is_routine: form.is_routine,
       };
       if (!payload.name) throw new Error("Nome é obrigatório");
       if (creating) return flask.post("/api/web/services", payload);
@@ -66,6 +80,7 @@ export default function ServicosPage() {
             description: s.description || "",
             hourly_rate: String(s.hourly_rate ?? ""),
             is_additional: Boolean(s.is_additional),
+            is_routine: Boolean(s.is_routine),
           });
           setFormError("");
           setCreating(false);
@@ -84,7 +99,7 @@ export default function ServicosPage() {
           <button
             type="button"
             onClick={() => {
-              setForm({ name: "", description: "", hourly_rate: "", is_additional: false });
+              setForm({ name: "", description: "", hourly_rate: "", is_additional: false, is_routine: false });
               setFormError("");
               setCreating(true);
               setEdit(null);
@@ -109,16 +124,22 @@ export default function ServicosPage() {
           rows={(data?.items || []).map((s) => [
             s.name,
             s.description || "—",
-            <span
-              key={`type-${s.id}`}
-              className={
-                s.is_additional
-                  ? "inline-flex rounded-full bg-progress-bg px-2.5 py-0.5 text-xs font-medium text-brand"
-                  : "inline-flex rounded-full bg-wash px-2.5 py-0.5 text-xs font-medium text-muted"
-              }
-            >
-              {s.is_additional ? "Adicional" : "Padrão"}
-            </span>,
+            <div key={`type-${s.id}`} className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={
+                  s.is_additional
+                    ? "inline-flex rounded-full bg-progress-bg px-2.5 py-0.5 text-xs font-medium text-brand"
+                    : "inline-flex rounded-full bg-wash px-2.5 py-0.5 text-xs font-medium text-muted"
+                }
+              >
+                {s.is_additional ? "Adicional" : "Padrão"}
+              </span>
+              {s.is_routine ? (
+                <span className="inline-flex rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+                  Rotineiro (não contabiliza)
+                </span>
+              ) : null}
+            </div>,
             formatBRL(s.hourly_rate),
             renderServiceActions(s),
           ])}
@@ -136,7 +157,7 @@ export default function ServicosPage() {
           renderCard={(s) => (
             <EntityCard
               headerLeft={
-                <span className="flex items-center gap-2 text-xs font-semibold text-muted">
+                <span className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted">
                   <span>#{s.id}</span>
                   <span
                     className={
@@ -147,6 +168,11 @@ export default function ServicosPage() {
                   >
                     {s.is_additional ? "Adicional" : "Padrão"}
                   </span>
+                  {s.is_routine ? (
+                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                      Rotineiro
+                    </span>
+                  ) : null}
                 </span>
               }
               actions={renderServiceActions(s)}
@@ -202,6 +228,20 @@ export default function ServicosPage() {
               <span className="block font-medium text-ink">Serviço adicional</span>
               <span className="block text-xs text-muted">
                 Aparece como sugestão em Serviços adicionais e não é listado na abertura do ticket.
+              </span>
+            </span>
+          </label>
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-canvas/50 p-3">
+            <input
+              type="checkbox"
+              checked={form.is_routine}
+              onChange={(e) => setForm((f) => ({ ...f, is_routine: e.target.checked }))}
+              className="mt-0.5 h-4 w-4 accent-brand"
+            />
+            <span className="text-sm">
+              <span className="block font-medium text-ink">Atividade rotineira (não contabiliza)</span>
+              <span className="block text-xs text-muted">
+                Ex.: ir ao banco, receber uma notinha. Quando for o serviço principal de um ticket finalizado, ele não entra nos relatórios, rankings ou contadores.
               </span>
             </span>
           </label>

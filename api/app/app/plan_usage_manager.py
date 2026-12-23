@@ -18,6 +18,9 @@ def update_plan_usage_from_ticket(ticket_id):
             if not ticket:
                 print(f"❌ Ticket {ticket_id} não encontrado")
                 return False
+            if ticket.status == "fechado" and ticket.service and getattr(ticket.service, "is_routine", False):
+                print(f"ℹ️ Ticket {ticket_id} possui serviço principal rotineiro e não contabiliza")
+                return False
             
             # Verificar se o ticket tem cliente associado
             if not ticket.client_id:
@@ -270,9 +273,12 @@ def sync_all_tickets_usage():
             print("🔄 Iniciando sincronização de uso de planos...")
             
             # Buscar todos os tickets fechados com horas
-            tickets = Ticket.query.filter(
-                Ticket.status == 'fechado',
-                Ticket.client_id.isnot(None)
+            from app.query_filters import exclude_routine_finalized_tickets
+            tickets = exclude_routine_finalized_tickets(
+                Ticket.query.filter(
+                    Ticket.status == 'fechado',
+                    Ticket.client_id.isnot(None)
+                )
             ).all()
             
             synced_count = 0

@@ -3,6 +3,7 @@ from flask_login import login_required
 from datetime import datetime, timedelta
 from sqlalchemy import func, and_, desc
 from ..models import Ticket, TimeEntry, User, Client, Service, ServiceOrder
+from ..query_filters import exclude_routine_finalized_tickets
 from ..rich_text_utils import markdown_to_plain_text, markdown_to_reportlab
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -47,7 +48,9 @@ def api_hours_by_client():
 	start = request.args.get("start")
 	end = request.args.get("end")
 	
-	query = TimeEntry.query.join(Ticket, TimeEntry.ticket_id == Ticket.id)
+	query = exclude_routine_finalized_tickets(
+		TimeEntry.query.join(Ticket, TimeEntry.ticket_id == Ticket.id)
+	)
 	
 	# Filtrar apenas tickets válidos (não cancelados)
 	query = query.filter(Ticket.status != "cancelado")
@@ -118,7 +121,7 @@ def api_hours_by_client_detailed():
 		return jsonify({"error": "Cliente não especificado"}), 400
 	
 	# Buscar tickets do cliente
-	tickets_query = Ticket.query
+	tickets_query = exclude_routine_finalized_tickets(Ticket.query)
 	
 	if client_id:
 		tickets_query = tickets_query.filter(Ticket.client_id == client_id)
@@ -226,7 +229,7 @@ def api_hours_by_client_synthetic():
 		return jsonify({"error": "Cliente não especificado"}), 400
 	
 	# Buscar tickets do cliente
-	tickets_query = Ticket.query
+	tickets_query = exclude_routine_finalized_tickets(Ticket.query)
 	
 	if client_id:
 		tickets_query = tickets_query.filter(Ticket.client_id == client_id)
@@ -307,8 +310,10 @@ def api_hours_by_technician():
 	
 	query = TimeEntry.query.join(User, TimeEntry.user_id == User.id)
 	
-	# Filtrar apenas tickets válidos (não cancelados)
-	query = query.join(Ticket, TimeEntry.ticket_id == Ticket.id).filter(Ticket.status != "cancelado")
+	# Filtrar apenas tickets válidos (não cancelados) e não rotineiros
+	query = exclude_routine_finalized_tickets(
+		query.join(Ticket, TimeEntry.ticket_id == Ticket.id).filter(Ticket.status != "cancelado")
+	)
 	query = query.filter(User.status == "1")
 	
 	if start:
@@ -357,7 +362,9 @@ def api_billing_by_technician():
 	end = request.args.get("end")
 	
 	# 1. FATURAMENTO DE TICKETS
-	tickets_query = Ticket.query.join(User, Ticket.assigned_to_id == User.id)
+	tickets_query = exclude_routine_finalized_tickets(
+		Ticket.query.join(User, Ticket.assigned_to_id == User.id)
+	)
 	
 	# Filtrar apenas tickets válidos (não cancelados) e fechados (que têm faturamento)
 	tickets_query = tickets_query.filter(Ticket.status != "cancelado")
@@ -471,7 +478,9 @@ def api_billing_tickets_by_technician(technician_id):
 	end = request.args.get("end")
 	
 	# Buscar tickets fechados do técnico
-	tickets_query = Ticket.query.join(User, Ticket.assigned_to_id == User.id)
+	tickets_query = exclude_routine_finalized_tickets(
+		Ticket.query.join(User, Ticket.assigned_to_id == User.id)
+	)
 	tickets_query = tickets_query.filter(Ticket.assigned_to_id == technician_id)
 	tickets_query = tickets_query.filter(Ticket.status == "fechado")
 	tickets_query = tickets_query.filter(Ticket.closed_at.isnot(None))
@@ -542,7 +551,9 @@ def api_tickets_by_technician():
 	start = request.args.get("start")
 	end = request.args.get("end")
 	
-	query = Ticket.query.join(User, Ticket.assigned_to_id == User.id).filter(User.status == "1")
+	query = exclude_routine_finalized_tickets(
+		Ticket.query.join(User, Ticket.assigned_to_id == User.id).filter(User.status == "1")
+	)
 	
 	if start:
 		start_dt = datetime.fromisoformat(start)
@@ -612,7 +623,7 @@ def api_tickets_by_client():
 	start = request.args.get("start")
 	end = request.args.get("end")
 
-	query = Ticket.query
+	query = exclude_routine_finalized_tickets(Ticket.query)
 	if start:
 		query = query.filter(Ticket.created_at >= datetime.fromisoformat(start))
 	if end:
@@ -702,7 +713,8 @@ def api_productivity_metrics():
 	
 	# Tickets por dia
 	daily_tickets = (
-		Ticket.query.with_entities(
+		exclude_routine_finalized_tickets(Ticket.query)
+		.with_entities(
 			func.date(Ticket.created_at).label("date"),
 			func.count(Ticket.id).label("tickets_count")
 		)
@@ -718,11 +730,13 @@ def api_productivity_metrics():
 	
 	# Horas por dia (apenas de tickets válidos)
 	daily_hours = (
-		TimeEntry.query.with_entities(
-			func.date(TimeEntry.created_at).label("date"),
-			func.sum(TimeEntry.hours).label("total_hours")
+		exclude_routine_finalized_tickets(
+			TimeEntry.query.with_entities(
+				func.date(TimeEntry.created_at).label("date"),
+				func.sum(TimeEntry.hours).label("total_hours")
+			)
+			.join(Ticket, TimeEntry.ticket_id == Ticket.id)
 		)
-		.join(Ticket, TimeEntry.ticket_id == Ticket.id)
 		.filter(
 			TimeEntry.created_at >= start_dt, 
 			TimeEntry.created_at <= end_dt,
@@ -737,12 +751,12 @@ def api_productivity_metrics():
 	avg_resolution_time = 0  # Removido temporariamente devido a problemas de cache
 	
 	# Taxa de fechamento
-	total_tickets = Ticket.query.filter(
+	total_tickets = exclude_routine_finalized_tickets(Ticket.query).filter(
 		Ticket.created_at >= start_dt,
 		Ticket.created_at <= end_dt
 	).count()
 	
-	closed_tickets = Ticket.query.filter(
+	closed_tickets = exclude_routine_finalized_tickets(Ticket.query).filter(
 		Ticket.status == "fechado",
 		Ticket.created_at >= start_dt,
 		Ticket.created_at <= end_dt
@@ -767,7 +781,9 @@ def api_service_performance():
 	start = request.args.get("start")
 	end = request.args.get("end")
 	
-	query = Ticket.query.join(Service, Ticket.service_id == Service.id)
+	query = exclude_routine_finalized_tickets(
+		Ticket.query.join(Service, Ticket.service_id == Service.id)
+	)
 	
 	if start:
 		start_dt = datetime.fromisoformat(start)
@@ -898,7 +914,9 @@ def export_billing_by_technician():
 	
 	# Buscar dados de faturamento (reutilizar lógica da API)
 	# 1. FATURAMENTO DE TICKETS
-	tickets_query = Ticket.query.join(User, Ticket.assigned_to_id == User.id)
+	tickets_query = exclude_routine_finalized_tickets(
+		Ticket.query.join(User, Ticket.assigned_to_id == User.id)
+	)
 	tickets_query = tickets_query.filter(Ticket.status != "cancelado")
 	tickets_query = tickets_query.filter(Ticket.status == "fechado")
 	tickets_query = tickets_query.filter(Ticket.closed_at.isnot(None))
@@ -1055,7 +1073,9 @@ def export_billing_by_technician():
 		row += 1
 		
 		# Buscar tickets detalhados
-		tickets_detail_query = Ticket.query.filter(Ticket.assigned_to_id == user_id)
+		tickets_detail_query = exclude_routine_finalized_tickets(
+			Ticket.query.filter(Ticket.assigned_to_id == user_id)
+		)
 		tickets_detail_query = tickets_detail_query.filter(Ticket.status == "fechado")
 		tickets_detail_query = tickets_detail_query.filter(Ticket.closed_at.isnot(None))
 		tickets_detail_query = tickets_detail_query.filter(Ticket.total_cost > 0)
@@ -1887,7 +1907,7 @@ def build_row_detail():
 		client_id = request.args.get("client_id", type=int)
 		external_client_id = request.args.get("external_client_id", type=int)
 		external_client_name = (request.args.get("external_client_name") or "").strip()
-		query = Ticket.query
+		query = exclude_routine_finalized_tickets(Ticket.query)
 		if client_id:
 			query = query.filter(Ticket.client_id == client_id)
 		elif external_client_id:
@@ -1910,7 +1930,7 @@ def build_row_detail():
 		if not user_id:
 			return None, ({"error": "Técnico não especificado."}, 400)
 		user = User.query.get(user_id)
-		query = (
+		query = exclude_routine_finalized_tickets(
 			TimeEntry.query.join(Ticket, TimeEntry.ticket_id == Ticket.id)
 			.filter(TimeEntry.user_id == user_id, Ticket.status != "cancelado")
 		)
@@ -1938,7 +1958,7 @@ def build_row_detail():
 		if not user_id:
 			return None, ({"error": "Técnico não especificado."}, 400)
 		user = User.query.get(user_id)
-		query = Ticket.query.filter(Ticket.assigned_to_id == user_id)
+		query = exclude_routine_finalized_tickets(Ticket.query.filter(Ticket.assigned_to_id == user_id))
 		query = _filter_created(query, Ticket.created_at, start_dt, end_dt)
 		tickets = query.order_by(Ticket.created_at.desc()).all()
 		title = f"Tickets — {user.name if user else name or user_id}"
@@ -1961,11 +1981,13 @@ def build_row_detail():
 		if not user_id:
 			return None, ({"error": "Técnico não especificado."}, 400)
 		user = User.query.get(user_id)
-		tickets_query = Ticket.query.filter(
-			Ticket.assigned_to_id == user_id,
-			Ticket.status == "fechado",
-			Ticket.closed_at.isnot(None),
-			Ticket.total_cost > 0,
+		tickets_query = exclude_routine_finalized_tickets(
+			Ticket.query.filter(
+				Ticket.assigned_to_id == user_id,
+				Ticket.status == "fechado",
+				Ticket.closed_at.isnot(None),
+				Ticket.total_cost > 0,
+			)
 		)
 		tickets_query = _filter_created(tickets_query, Ticket.closed_at, start_dt, end_dt)
 		orders_query = ServiceOrder.query.filter(
@@ -2001,7 +2023,7 @@ def build_row_detail():
 		if not service_id:
 			return None, ({"error": "Serviço não especificado."}, 400)
 		service = Service.query.get(service_id)
-		query = Ticket.query.filter(Ticket.service_id == service_id)
+		query = exclude_routine_finalized_tickets(Ticket.query.filter(Ticket.service_id == service_id))
 		query = _filter_created(query, Ticket.created_at, start_dt, end_dt)
 		tickets = query.order_by(Ticket.created_at.desc()).all()
 		title = f"Serviço — {service.name if service else name or service_id}"

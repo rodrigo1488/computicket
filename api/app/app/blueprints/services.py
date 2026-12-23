@@ -13,6 +13,13 @@ def list_services():
 	return render_template("services/list.html", services=services)
 
 
+def _parse_bool_form(*keys: str) -> bool:
+	for key in keys:
+		if key in request.form:
+			return str(request.form.get(key) or "").lower() in {"1", "true", "on", "yes", "sim"}
+	return False
+
+
 @bp.route("/novo", methods=["GET", "POST"])
 @login_required
 def create_service():
@@ -20,8 +27,15 @@ def create_service():
 		name = request.form.get("name")
 		description = request.form.get("description")
 		hourly_rate = request.form.get("hourly_rate", type=float) or 0.0
-		is_additional = str(request.form.get("is_additional") or request.form.get("adicional") or "").lower() in {"1", "true", "on", "yes", "sim"}
-		s = Service(name=name, description=description, hourly_rate=hourly_rate, is_additional=is_additional)
+		is_additional = _parse_bool_form("is_additional", "adicional")
+		is_routine = _parse_bool_form("is_routine", "rotineiro", "nao_contabiliza")
+		s = Service(
+			name=name,
+			description=description,
+			hourly_rate=hourly_rate,
+			is_additional=is_additional,
+			is_routine=is_routine,
+		)
 		db.session.add(s)
 		db.session.commit()
 		flash("Serviço criado.")
@@ -38,7 +52,9 @@ def edit_service(service_id: int):
 		s.description = request.form.get("description")
 		s.hourly_rate = request.form.get("hourly_rate", type=float) or 0.0
 		if "is_additional" in request.form or "adicional" in request.form:
-			s.is_additional = str(request.form.get("is_additional") or request.form.get("adicional") or "").lower() in {"1", "true", "on", "yes", "sim"}
+			s.is_additional = _parse_bool_form("is_additional", "adicional")
+		if "is_routine" in request.form or "rotineiro" in request.form or "nao_contabiliza" in request.form:
+			s.is_routine = _parse_bool_form("is_routine", "rotineiro", "nao_contabiliza")
 		db.session.commit()
 		flash("Serviço atualizado.")
 		return redirect(url_for("services.list_services"))

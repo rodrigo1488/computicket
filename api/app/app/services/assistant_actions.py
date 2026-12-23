@@ -628,18 +628,21 @@ def operation_report(args: dict, user_id: int | None = None) -> dict:
 			"message": "Tipo de relatório inválido. Use hoje, criados_hoje ou top_mes.",
 		}
 	from ..models import Ticket, User
+	from ..query_filters import exclude_routine_finalized_tickets
 
 	period = brasilia_period()
 	if kind == "top_mes":
 		rows = (
-			db.session.query(User.name, db.func.count(Ticket.id))
-			.join(Ticket, Ticket.assigned_to_id == User.id)
-			.filter(
-				Ticket.status != "cancelado",
-				Ticket.cancelled_at.is_(None),
-				Ticket.closed_at.isnot(None),
-				Ticket.closed_at >= period["month_start"],
-				Ticket.closed_at < period["month_end"],
+			exclude_routine_finalized_tickets(
+				db.session.query(User.name, db.func.count(Ticket.id))
+				.join(Ticket, Ticket.assigned_to_id == User.id)
+				.filter(
+					Ticket.status != "cancelado",
+					Ticket.cancelled_at.is_(None),
+					Ticket.closed_at.isnot(None),
+					Ticket.closed_at >= period["month_start"],
+					Ticket.closed_at < period["month_end"],
+				)
 			)
 			.group_by(User.id, User.name)
 			.order_by(db.func.count(Ticket.id).desc(), User.name.asc())
@@ -662,7 +665,7 @@ def operation_report(args: dict, user_id: int | None = None) -> dict:
 		.all()
 	)
 	closed_count = (
-		_active_tickets()
+		exclude_routine_finalized_tickets(_active_tickets())
 		.filter(Ticket.closed_at >= period["day_start"], Ticket.closed_at < period["day_end"])
 		.count()
 	)
