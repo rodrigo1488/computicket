@@ -111,6 +111,7 @@ const TAB_META: { key: HelpdeskTab; label: string }[] = [
 ];
 
 const FILTER_KEY = "computicket.helpdesk.filters";
+const SIGN_SESSION_KEY = "computicket.helpdesk.signEnabled";
 const LIST_WIDTH_KEY = "computicket.helpdesk.listWidth";
 const LIST_WIDTH_DEFAULT = 340;
 const LIST_WIDTH_MIN = 260;
@@ -215,8 +216,14 @@ function MessageBodyContent({
   );
 }
 
-function withAgentSignature(body: string, name?: string | null, isInternal?: boolean) {
+function withAgentSignature(
+  body: string,
+  name?: string | null,
+  isInternal?: boolean,
+  signEnabled = true,
+) {
   const text = body.trim();
+  if (!signEnabled) return text;
   const agent = name?.trim();
   if (!agent) return text;
   if (isInternal) {
@@ -224,6 +231,31 @@ function withAgentSignature(body: string, name?: string | null, isInternal?: boo
   }
   if (!text) return text;
   return `*${agent.toUpperCase()}*\n${text}`;
+}
+
+function readStoredSignEnabled(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    const raw = window.sessionStorage.getItem(SIGN_SESSION_KEY);
+    if (!raw || raw === "true") return true;
+    if (raw === "false") return false;
+    const parsed = JSON.parse(raw) as { enabled?: boolean; validDate?: string };
+    if (parsed.enabled === false) {
+      if (parsed.validDate) {
+        const today = new Date().toLocaleDateString("en-CA", {
+          timeZone: "America/Sao_Paulo",
+        });
+        if (parsed.validDate !== today) {
+          window.sessionStorage.removeItem(SIGN_SESSION_KEY);
+          return true;
+        }
+      }
+      return false;
+    }
+  } catch {
+    /* ignore */
+  }
+  return true;
 }
 
 function statusChip(c: HelpdeskConversation) {
@@ -700,6 +732,10 @@ export function HelpdeskWorkspace() {
   const [expandedPhoneKeys, setExpandedPhoneKeys] = useState<Set<string>>(() => new Set());
   const [listWidth, setListWidth] = useState(LIST_WIDTH_DEFAULT);
   const [mobileListOpen, setMobileListOpen] = useState(false);
+  const [signEnabled, setSignEnabled] = useState(true);
+  const [signModalOpen, setSignModalOpen] = useState(false);
+  const [techPassword, setTechPassword] = useState("");
+  const [techPasswordError, setTechPasswordError] = useState<string | null>(null);
   const listPaneRef = useRef<HTMLElement>(null);
   const listDragRef = useRef<{ startX: number; startW: number } | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
@@ -772,6 +808,7 @@ export function HelpdeskWorkspace() {
 
   useEffect(() => {
     setListWidth(readListWidth());
+    setSignEnabled(readStoredSignEnabled());
   }, []);
 
   useEffect(() => {
@@ -1367,6 +1404,24 @@ export function HelpdeskWorkspace() {
     },
     onError: (e: Error) => setError(e.message),
   });
+  const verifyTechPassword = useMutation({
+    mutationFn: (password: string) => helpdesk.verifyTechnicalPassword(password),
+    onSuccess: (res) => {
+      setSignEnabled(false);
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem(
+          SIGN_SESSION_KEY,
+          JSON.stringify({ enabled: false, validDate: res?.valid_date }),
+        );
+      }
+      setTechPassword("");
+      setTechPasswordError(null);
+      setSignModalOpen(false);
+    },
+    onError: (e: Error) => {
+      setTechPasswordError(e.message || "Senha técnica inválida.");
+    },
+  });
   const send = useMutation({
     mutationFn: (vars: {
       ticketId: number;
@@ -1896,13 +1951,13 @@ export function HelpdeskWorkspace() {
       sendFile.mutate({
         ticketId: activeId,
         file: pendingFile,
-        body: withAgentSignature(rawText, user?.name, sendingInternal),
+        body: withAgentSignature(rawText, user?.name, sendingInternal, signEnabled),
         rawText,
         quotedMsg: replyTo,
       });
       return;
     }
-    const body = withAgentSignature(rawText, user?.name, sendingInternal);
+    const body = withAgentSignature(rawText, user?.name, sendingInternal, signEnabled);
     if (!body.trim()) return;
     send.mutate({
       ticketId: activeId,
@@ -2987,6 +3042,50 @@ export function HelpdeskWorkspace() {
                     />
                     <button
                       type="button"
+                      role="switch"
+                      aria-checked={signEnabled}
+                      aria-label="Assinar mensagens"
+                      onClick={() => {
+                        if (!signEnabled) {
+                          setSignEnabled(true);
+                          if (typeof window !== "undefined") {
+                            window.sessionStorage.removeItem(SIGN_SESSION_KEY);
+                          }
+                          return;
+                        }
+                        setTechPassword("");
+                        setTechPasswordError(null);
+                        setSignModalOpen(true);
+                      }}
+                      title={
+                        signEnabled
+                          ? `Assinando mensagens como *${(user?.name || "ATENDENTE").toUpperCase()}* (clique para desativar com senha técnica)`
+                          : "Assinatura desativada nesta sessão (clique para ativar)"
+                      }
+                      className={cn(
+                        "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors",
+                        signEnabled
+                          ? "border-brand/30 bg-progress-bg text-brand"
+                          : "border-line bg-surface text-muted hover:text-ink",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
+                          signEnabled ? "bg-brand" : "bg-muted/40",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform",
+                            signEnabled ? "translate-x-3.5" : "translate-x-0.5",
+                          )}
+                        />
+                      </span>
+                      <span className="hidden sm:inline">Assinar</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setIsInternal((v) => !v)}
                       className={cn("inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md", isInternal ? "bg-note text-note-fg" : "text-muted hover:text-ink")}
                       title="Mensagem interna"
@@ -3090,6 +3189,82 @@ export function HelpdeskWorkspace() {
       ) : null}
 
       <ShareToChatDialog open={!!shareTarget} target={shareTarget} onClose={() => setShareTarget(null)} />
+
+      <Modal
+        open={signModalOpen}
+        onClose={() => {
+          if (verifyTechPassword.isPending) return;
+          setSignModalOpen(false);
+          setTechPassword("");
+          setTechPasswordError(null);
+        }}
+        title="Desativar assinatura"
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = techPassword.trim();
+            if (!trimmed) {
+              setTechPasswordError("Informe a senha técnica.");
+              return;
+            }
+            setTechPasswordError(null);
+            verifyTechPassword.mutate(trimmed);
+          }}
+        >
+          <p className="text-sm text-muted">
+            Informe a senha técnica para enviar mensagens sem a assinatura com seu nome durante esta sessão.
+          </p>
+          <label className="block">
+            <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted">
+              Senha técnica
+            </span>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              autoFocus
+              value={techPassword}
+              onChange={(e) => {
+                setTechPassword(e.target.value);
+                if (techPasswordError) setTechPasswordError(null);
+              }}
+              placeholder="Digite a senha técnica"
+              className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-brand"
+            />
+          </label>
+          {techPasswordError ? (
+            <p className="rounded-lg bg-open-bg px-3 py-2 text-xs text-open">
+              {techPasswordError}
+            </p>
+          ) : null}
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={verifyTechPassword.isPending}
+              onClick={() => {
+                setSignModalOpen(false);
+                setTechPassword("");
+                setTechPasswordError(null);
+              }}
+              className="rounded-lg px-3 py-2 text-sm text-muted hover:text-ink disabled:opacity-40"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={verifyTechPassword.isPending || !techPassword.trim()}
+              className="inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand/90 disabled:opacity-40"
+            >
+              {verifyTechPassword.isPending ? (
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+              ) : null}
+              {verifyTechPassword.isPending ? "Verificando…" : "Desativar assinatura"}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <NewConversationDialog
         open={newConversationOpen}

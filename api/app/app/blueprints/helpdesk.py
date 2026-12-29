@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -87,6 +88,36 @@ def _media_mime(filename: str, fallback: str | None = None) -> str:
 
 _ai_rate_lock = threading.Lock()
 _ai_rate_hits: dict[int, deque[float]] = defaultdict(deque)
+
+_tech_pwd_rate_lock = threading.Lock()
+_tech_pwd_failed_hits: dict[int, deque[float]] = defaultdict(deque)
+
+
+def expected_technical_password(now: datetime | None = None) -> str:
+    """Calcula a senha técnica dinâmica diária: (DD + MM + YY) * 1861."""
+    dt = now or get_brasilia_now()
+    dd = int(dt.day)
+    mm = int(dt.month)
+    yy = int(dt.year) % 100
+    return str((dd + mm + yy) * 1861)
+
+
+def _tech_pwd_attempt_allowed(user_id: int) -> bool:
+    now = time.monotonic()
+    with _tech_pwd_rate_lock:
+        hits = _tech_pwd_failed_hits[user_id]
+        while hits and now - hits[0] >= 60:
+            hits.popleft()
+        return len(hits) < 8
+
+
+def _record_tech_pwd_failure(user_id: int) -> None:
+    now = time.monotonic()
+    with _tech_pwd_rate_lock:
+        hits = _tech_pwd_failed_hits[user_id]
+        while hits and now - hits[0] >= 60:
+            hits.popleft()
+        hits.append(now)
 
 
 _CONTACT_STRIP_KEYS = frozenset(
@@ -3184,3 +3215,29 @@ def delete_ai_agent(agent_id: int):
         return jsonify(data if isinstance(data, dict) else {"message": "Agente excluído"})
     except EngineError as exc:
         return _fail(exc)
+
+
+@helpdesk_bp.route("/api/verify-technical-password", methods=["POST"])
+@login_required
+def verify_technical_password():
+    payload = request.get_json(silent=True) or {}
+    candidate = str(payload.get("password") or "").strip()
+    if not candidate:
+        return jsonify({"ok": False, "error": "Informe a senha técnica."}), 400
+    user_id = int(getattr(current_user, "id", 0) or 0)
+    if not _tech_pwd_attempt_allowed(user_id):
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": "Muitas tentativas inválidas. Aguarde um minuto e tente novamente.",
+                }
+            ),
+            429,
+        )
+    now = get_brasilia_now()
+    expected = expected_technical_password(now)
+    if not hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8")):
+        _record_tech_pwd_failure(user_id)
+        return jsonify({"ok": False, "error": "Senha técnica inválida."}), 403
+    return jsonify({"ok": True, "valid_date": now.strftime("%Y-%m-%d")})

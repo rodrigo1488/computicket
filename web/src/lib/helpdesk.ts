@@ -681,6 +681,10 @@ export const helpdesk = {
   businessHours: () => flask.get<BusinessHours>("/helpdesk/api/business-hours"),
   updateBusinessHours: (payload: BusinessHoursPayload) =>
     flask.put<BusinessHours>("/helpdesk/api/business-hours", payload),
+  verifyTechnicalPassword: (password: string) =>
+    flask.post<{ ok: boolean; valid_date?: string }>("/helpdesk/api/verify-technical-password", {
+      password,
+    }),
 };
 
 export function unwrapConnections(
